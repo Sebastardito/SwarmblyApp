@@ -1450,7 +1450,20 @@ class CircleService:
         a task, but carries no prompt or answer. The result tells the first-run
         guide whether the owner is really reachable.
         """
-        manifest = self._manifest(circle_id)
+        try:
+            manifest = self._manifest(circle_id)
+        except CircleError:
+            with self._lock:
+                pending = self.outgoing.get(circle_id)
+            if pending is None:
+                raise
+            return {"circle_id": circle_id,
+                    "owner": str(pending.get("owner") or ""),
+                    "owner_short": str(pending.get("owner") or "")[:12],
+                    "manifest_version": 0, "ok": False, "self": False,
+                    "transport": "unreachable", "rtt_ms": None,
+                    "reason": "not_in_current_manifest",
+                    "detail": "the owner has not approved this join yet"}
         validate_manifest(manifest, now=int(time.time()))
         if not self._is_member(manifest, self.node_id):
             raise CircleError(E_CIRCLE_NOT_MEMBER,

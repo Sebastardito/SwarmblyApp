@@ -140,6 +140,17 @@ class TestJoinAndAdmission:
         assert owner_row["reason"] == ""
         assert view["summary"]["members"] == 2
 
+    def test_probe_before_approval_names_the_pending_join(self, nodes):
+        owner, newcomer, circle, invite = self._pair(nodes)
+        cid = circle["circle_id"]
+        newcomer.circles.accept_invitation(
+            invite["code"],
+            endpoints=[f"127.0.0.1:{newcomer.nodes.listen_port}"])
+        result = newcomer.circles.probe(cid)
+        assert result["ok"] is False
+        assert result["reason"] == "not_in_current_manifest"
+        assert "not approved" in result["detail"]
+
     def test_member_can_run_a_task(self, nodes):
         owner, newcomer, circle, invite = self._pair(nodes)
         newcomer.circles.accept_invitation(
