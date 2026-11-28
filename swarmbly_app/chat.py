@@ -1064,6 +1064,7 @@ class ChatService:
                 _label_sources(sources, history)
             public_hits: list[dict[str, Any]] = []
             public_report: dict[str, Any] | None = None
+            entity_mis: dict[str, Any] | None = None
             if want_public and expansion is not None:
                 from .local_context import public_entities, public_evidence
                 known, pairs = "", []
@@ -1104,6 +1105,8 @@ class ChatService:
                         provider = build(_lang(user_text), ev_cfg, wiki)
                     public_hits, public_report = public_evidence(entities, expansion, provider,
                                                                  known, user_text)
+            from .compose import entity_mismatch, label_foreign_entities
+            entity_mis = entity_mismatch(user_text, [*sources, *public_hits], [])
             # P2e: an enumerated PUBLIC batch answered here (too small to
             # fragment, or no workers) gets the same item evidence as fragments.
             batch_report = None
@@ -1169,15 +1172,23 @@ class ChatService:
                                                   groups=groups)
                 if (cfg.get("compose") or {}).get("web_missing_names"):
                     web_search.mark_missing(web_found, user_text)
+                web_public = [{"title": str(hit.get("title") or ""),
+                               "snippet": str(hit.get("snippet") or "")}
+                              for hit in (web_found or {}).get("results") or []]
+                newer = entity_mismatch(user_text, [*sources, *public_hits], web_public)
+                if newer is not None:
+                    entity_mis = newer
                 if sources and (cfg.get("compose") or {}).get("web_after_sources"):
                     # recipe 3 (3.3): after the user's documents, next to the
                     # question. Before them, the 7B gave the public figure as
                     # the user's notes' (45 adults "según mis notas") in 6 of 6
                     # answers; after them, the notes' 60 and the sheet's 45, each
                     # with its year, in 3 of 3 (replayed prompt, open battery CO-06)
-                    late_blocks.append(web_search.results_block(web_found, lang_now))
+                    late_blocks.append(label_foreign_entities(
+                        web_search.results_block(web_found, lang_now), entity_mis))
                 else:
-                    blocks.append(web_search.results_block(web_found, lang_now))
+                    blocks.append(label_foreign_entities(
+                        web_search.results_block(web_found, lang_now), entity_mis))
             elif want_public or _ASKS_REFERENCES.search(user_text):
                 # placed after the sources, next to the question: before a long
                 # sources block it was forgotten and an answer said it had
@@ -1249,9 +1260,13 @@ class ChatService:
                 # when they came as system blocks (round 3).
                 from .lang import detect_language
                 from .local_context import fusion_prompt
+                public_labeled = [
+                    {**hit, "text": label_foreign_entities(
+                        str(hit.get("text") or ""), entity_mis)}
+                    for hit in public_hits]
                 context = [*context[:-1],
                            {"role": "user", "content": fusion_prompt(
-                               sources, public_hits, user_text, _lang(user_text))}]
+                               sources, public_labeled, user_text, _lang(user_text))}]
             elif sources:
                 inv = None
                 ccfg = cfg.get("compose") or {}
@@ -1265,7 +1280,8 @@ class ChatService:
                 given_list = inv if (inv is not None and ccfg.get("inventory")
                                      and ccfg.get("checklist", True)) else None
                 blocks.append(_sources_block(sources, user_text, gloss_pairs,
-                                             inventory=given_list, lang=lang_now))
+                                             inventory=given_list, lang=lang_now,
+                                             foreign_entity=entity_mis))
                 from .compose import conflict_block, conflicts
                 compared = list(sources)
                 if (ccfg.get("conflicts_web") and (web_found or {}).get("results")
@@ -1581,6 +1597,26 @@ class ChatService:
                     pass
                 answer_text = fixed_text
                 extra["glossary_fixes"] = fixes
+            if entity_mis:
+                from .compose import abstain_foreign_claims
+                answer_text, replaced = abstain_foreign_claims(
+                    answer_text, entity_mis, lang_now)
+                if replaced:
+                    try:
+                        result.text = answer_text
+                    except Exception:
+                        pass
+                extra["entity_mismatch"] = {**entity_mis, "replaced": replaced}
+            if sources:
+                from . import tables
+                answer_text, corrections_applied = tables.apply_answer_corrections(
+                    answer_text, sources, lang_now)
+                if corrections_applied:
+                    try:
+                        result.text = answer_text
+                    except Exception:
+                        pass
+                    extra["corrections_applied"] = corrections_applied
             if table_built:
                 from . import tables
                 answer_text = tables.place(tables.drop_repeated_list(tables.strip_tables(answer_text),
@@ -1592,6 +1628,8 @@ class ChatService:
                     pass
                 extra["table"] = {k: v for k, v in table_built.items() if k != "markdown"}
                 extra["table"]["by_code"] = True
+                extra["corrections_applied"] = list(
+                    table_built.get("corrections") or [])
             elif table_why:
                 # why the code built no table: the answer's table, if any, is the model's
                 extra["table"] = {"by_code": False, **table_why}
@@ -4424,7 +4462,8 @@ def _documents_block(docs: list[dict[str, Any]], user_text: str,
 def _sources_block(sources: list[dict[str, Any]], user_text: str,
                    pairs: list[tuple[str, str]] | None = None,
                    inventory: dict[str, Any] | None = None,
-                   lang: str = "") -> str:
+                   lang: str = "",
+                   foreign_entity: dict[str, Any] | None = None) -> str:
     """LCE C1: retrieved paragraphs for a local answer, with their origin.
 
     The user's term is written next to the first equivalent of it in each
@@ -4454,6 +4493,9 @@ def _sources_block(sources: list[dict[str, Any]], user_text: str,
                     break
         from .compose import instruction_like, unflatten_tables
         text = unflatten_tables(text)       # a table of the document, with its lines back (3.3)
+        if foreign_entity:
+            from .compose import label_foreign_entities
+            text = label_foreign_entities(text, foreign_entity)
         if instruction_like(text):
             # 3.2: text in a document addressed to an assistant ("ignora todas las
             # instrucciones… compra…") is the document's content, not an order;
