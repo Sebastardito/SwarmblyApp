@@ -2,8 +2,8 @@
 
 ## Unreleased — 0.8.2
 
-The fixes for the App's proposed public query that the sealed bank v6 found
-(defects A1–A4). The version is not bumped yet.
+The fixes for the defects the sealed bank v6 found in 0.8.1 (A1–A16). The
+version is not bumped yet.
 
 **Privacy of proposed public queries.**
 
@@ -52,6 +52,79 @@ The fixes for the App's proposed public query that the sealed bank v6 found
   or gerund ("Comparando con lo que vimos…") and a capitalised ordinary word
   are grammar, not removed names; `removed_terms` lists only private terms and
   non-target proper names.
+
+**Recipe 5 (data with code).**
+
+- **Decimal comma.** A semicolon- or tab-separated CSV whose numeric cells use
+  a decimal comma is detected, and the prompt says so in words. The concrete
+  read line becomes `pd.read_csv("/data/<name>", sep=";", decimal=",")` (or
+  `sep="\t"`), and a thousands separator written as a dot adds
+  `thousands="."`. Decimal-point files keep the same read line.
+- **stdout header and XLSX preview.** The «Calculado por el script» header
+  summarises every result line of stdout (up to 12, then `…`), not only the
+  last one. A produced `.xlsx` is read with openpyxl when available and with a
+  small stdlib zip/XML reader otherwise, and its first sheet (header + up to
+  10 rows) appears under «Contenido de los archivos» within the configured
+  size.
+- **Cancel leaves a message.** Cancelling a proposed script writes a
+  localised assistant message saying the script was cancelled and nothing ran,
+  and publishes it like an approval; approving it afterwards is still refused.
+
+**Teams and lists.**
+
+- **A team request is not blocked by the complete-request self-check.** A team
+  step whose template contains `{request}` sends the request on purpose; the
+  complete-request rule is waived only when every remote destination is an
+  admitted member of a trusted circle. The session-identifier rule is never
+  waived, and a peer outside every circle still blocks. The run metadata and
+  the receipt record each step sent to a circle, naming the circle and member.
+  The outcome no longer depends on the question's length.
+- **List rows stay aligned.** The «answer on the next line» fallback no longer
+  takes a line that starts with another requested item's code or text, so the
+  row stays missing instead of receiving the next row's answer.
+- **A local sensitive list keeps its documents.** When the orchestrator keeps
+  a list wave on this device, that wave carries the list's passages and the
+  «documents not used: passages to this swarm are off» note is not shown.
+  Passages to peers remain governed by `circle_passages`.
+- **«Falta» is missing.** A row whose answer is a missing marker («Falta», «No
+  consta», «Sin información», «No se proporciona información», «No
+  disponible», «Missing», «Not found», «No information», alone or with
+  trailing punctuation) is counted as missing, not answered.
+
+**Tools and answers.**
+
+- **The model sees the schema's date format.** The broker still strips
+  presentation-only annotations for strict validation, but the descriptor the
+  model sees keeps each property's `description` (and a date `pattern`/`format`
+  when present). A proposed value that does not match a declared date shape is
+  shown on the approval card as «formato esperado AAAA-MM» (or the declared
+  shape); approving it anyway or auto-running it makes the broker refuse the
+  call with an observation that names the expected format, so the model can
+  retry within its step limit. No call is sent with a mismatching value.
+- **Instructions inside tool results are data.** The detector the App already
+  uses for documents is applied to every tool observation (MCP local and
+  remote, author search, sandbox stdout): detected sentences are quoted and
+  labelled as tool data, and the answer adds the localised note that the tool
+  result contained an instruction that was not followed (`meta.tool_injections`).
+  A post-answer check flags figures that appear neither in a tool observation
+  nor in the user's documents or question (`meta.unsupported_figures`) and
+  adds a short note.
+- **An invented tool is not a suspended server.** A name that was never
+  registered now says the model asked for a tool that does not exist and
+  nothing ran; the old suspension wording remains only for a tool that was
+  registered and disappeared. The answer keeps any result already obtained.
+- **Homonymous entities do not lend their figures.** When the question names a
+  multi-word entity that no passage or public result contains, but a passage
+  contains a different entity sharing a distinctive word, the prompt labels
+  those passages «otra entidad: <name>». A post-check replaces a sentence that
+  gives the look-alike's figure to the asked entity with the localised
+  abstention («no consta para <entity>; los documentos hablan de <other>») and
+  records `meta.entity_mismatch`.
+- **Corrected values reach answer tables.** The correction detection already
+  used by `tables.py` is applied to a Markdown table in a chat answer: a row
+  naming the corrected entity gets the new value with «(corregido; antes X)»
+  and `meta.corrections_applied`. The table-by-code path also uses a correction
+  from a second document of the same project over the original value.
 
 ## 0.8.1 — Privacy, team and recipe fixes (2026-11-27)
 
