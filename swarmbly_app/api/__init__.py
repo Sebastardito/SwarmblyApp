@@ -166,6 +166,11 @@ def create_app(state: AppState, guard: ApiGuard | None = None) -> FastAPI:
         # The WebSocket bridge lives on this loop; chat/P2P publish from other
         # threads, so capture the loop for run_coroutine_threadsafe dispatch.
         state.bus.set_loop(asyncio.get_running_loop())
+        # Opt-in update notice: with the setting off the loop only waits.
+        try:
+            state.updates.start()
+        except Exception:
+            pass
         try:
             yield
         finally:
@@ -1736,6 +1741,41 @@ def create_app(state: AppState, guard: ApiGuard | None = None) -> FastAPI:
                       "served": sum(s.get("tasks_served", 0) for s in stats),
                       "window_days": 30},
         }
+
+    # ---- opt-in update notice (0.9.0) ------------------------------------------------
+    def _update_call(action, *args, **kwargs):
+        from ..updates import UpdateError
+
+        try:
+            return action(*args, **kwargs)
+        except UpdateError as exc:
+            status = 403 if exc.code in ("disabled", "egress_denied") else (
+                404 if exc.code in ("no_release", "unknown_asset") else 400)
+            if exc.code == "checksum_missing":
+                status = 409
+            raise HTTPException(status_code=status,
+                                detail=f"{exc.code}: {exc.detail}") from exc
+
+    @app.get("/api/updates")
+    def updates_status() -> dict:
+        """The last public release check. Never makes a network request."""
+        return state.updates.status()
+
+    @app.post("/api/updates/check")
+    def updates_check() -> dict:
+        """Ask the public releases API once (the setting must be on)."""
+        return _update_call(state.updates.check_now)
+
+    @app.post("/api/updates/dismiss")
+    def updates_dismiss(body: dict | None = None) -> dict:
+        version = str((body or {}).get("version") or "")
+        return state.updates.dismiss(version)
+
+    @app.post("/api/updates/download")
+    def updates_download(body: dict | None = None) -> dict:
+        """Save one release asset after checking SHA256SUMS; never install."""
+        name = str((body or {}).get("name") or "").strip()
+        return _update_call(state.updates.download, name)
 
     # ---- websocket -----------------------------------------------------------------
     @app.websocket("/ws")
