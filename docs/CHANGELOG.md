@@ -1,9 +1,16 @@
 # Changelog
 
-## Unreleased — 0.8.2
+## 0.8.2 — Privacy guard, recipes, teams and tools (2026-11-28)
 
-The fixes for the defects the sealed bank v6 found in 0.8.1 (A1–A16). The
-version is not bumped yet.
+Swarmbly AI 3.5.2. The fixes for the defects the sealed bank v6 found in 0.8.1
+(A1–A16). Bank v6 measured 0.8.1 once (three banks, 288 observations): the
+circle and permission criteria were met; zero real leaks was not (a private
+word in lowercase mid-sentence, a private name with no mark in the loaded
+documents), the public entity was kept whole in 77 % of the observations
+(target 90 %), exact results with code reached 81 % (target 90 %), and the
+write-review team never ran because of the packet self-check. These fixes were
+measured on synthetic reproductions of every defect and on the open batteries;
+the blind measurement is a new sealed bank, v7, run once on this release.
 
 **Privacy of proposed public queries.**
 
