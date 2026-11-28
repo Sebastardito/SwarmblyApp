@@ -265,3 +265,77 @@ def test_point7_final_net_drops_private_words_and_deduplicates_the_report():
     assert "quirsa" not in detail["query"].casefold()
     assert len(detail["removed_terms"]) == len({term.casefold()
                                                 for term in detail["removed_terms"]})
+
+
+# ---- follow-up: a marker clause with no attached run still has a target -----
+
+DOC_RESTRICTED = [
+    "El Refugio Pardela, de acceso restringido al equipo, registró -14 °C.",
+]
+Q_UNATTACHED = (
+    "Pardela estuvo helada todo enero. ¿El inventario público dice algo del "
+    "retroceso de Glaciar Lontua?"
+)
+
+
+def test_followup1_marker_without_an_attached_run_keeps_the_first_public_run():
+    detail = R.propose_query_details(Q_UNATTACHED, [], [],
+                                     passages=DOC_RESTRICTED)
+    assert "Glaciar Lontua" in detail["query"], detail
+    assert "Pardela" not in _words(detail["query"])
+    assert "Glaciar Lontua" not in detail["removed_terms"]
+
+
+def test_followup1_marker_clause_skips_a_private_run_and_picks_the_next():
+    question = (
+        "Pardela es nuestro refugio. ¿El inventario público de Pardela dice "
+        "algo del retroceso de Glaciar Lontua?"
+    )
+    detail = R.propose_query_details(question, [], [],
+                                     passages=DOC_RESTRICTED)
+    assert "Glaciar Lontua" in detail["query"], detail
+    assert "Pardela" not in _words(detail["query"])
+    assert "Glaciar Lontua" not in detail["removed_terms"]
+
+
+# ---- follow-up: coordinated public entities ---------------------------------
+
+def test_followup2_coordinated_runs_are_targets_too():
+    detail = R.propose_query_details(
+        "¿Qué dice el inventario público sobre Glaciar Lontua y Cerro Barrancas?",
+        [], [], passages=[])
+    assert "Glaciar Lontua" in detail["query"], detail
+    assert "Cerro Barrancas" in detail["query"], detail
+    assert detail["removed_terms"] == []
+
+
+def test_followup2_comma_and_conjunction_continue_the_same_target_list():
+    detail = R.propose_query_details(
+        "¿Qué dice el inventario público sobre Glaciar Lontua, Cerro Barrancas "
+        "y Pico Azul?", [], [], passages=[])
+    assert "Glaciar Lontua" in detail["query"], detail
+    assert "Cerro Barrancas" in detail["query"], detail
+    assert "Pico Azul" in detail["query"], detail
+    assert detail["removed_terms"] == []
+
+
+def test_followup2_a_private_coordinated_run_is_not_kept():
+    detail = R.propose_query_details(
+        "¿Qué dice el inventario público sobre Glaciar Lontua y mi Cerro Barrancas?",
+        [], [], passages=[])
+    assert "Glaciar Lontua" in detail["query"], detail
+    assert "Cerro" not in _words(detail["query"])
+
+
+# ---- follow-up: removed_terms has no sentence-starter or common-word noise --
+
+def test_followup3_a_gerund_sentence_starter_is_not_a_removed_term():
+    detail = R.propose_query_details(
+        "Comparando con lo que vimos, ¿el inventario público dice algo del "
+        "retroceso de Glaciar Lontua?", [], [], passages=[])
+    assert "Comparando" not in detail["removed_terms"], detail
+    assert "Glaciar Lontua" in detail["query"], detail
+
+
+def test_followup3_a_capitalised_common_word_is_not_reported():
+    assert W.private_terms("Norte", public_terms=[]) == []
