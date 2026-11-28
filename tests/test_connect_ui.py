@@ -75,6 +75,8 @@ def test_invitation_links_are_offered_without_putting_the_relay_code_in_them():
     assert "#join=" in script
     assert "circle.copyLink" in script
     assert "enrolment_code" in script
+    # JoinGuide is a top-level lexical binding, not a window property.
+    assert 'typeof JoinGuide !== "undefined"' in script
 
 
 def test_no_absolute_developer_path_is_committed_in_the_new_ui():

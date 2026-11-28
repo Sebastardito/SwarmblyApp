@@ -753,7 +753,7 @@ const Monitor = (() => {
       UI.toast(result.status === "already_member" ? t("circle.member")
         : result.status === "sent" ? t("circle.accepted") : t("circle.pending"), "ok");
       await refresh();
-      if (wasEmpty && result.circle_id && window.JoinGuide) {
+      if (wasEmpty && result.circle_id && typeof JoinGuide !== "undefined") {
         JoinGuide.start(code.value.trim(), result.circle_id);
       }
     } catch (e) { UI.toast(e.message, "error"); }
