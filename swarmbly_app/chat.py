@@ -616,7 +616,9 @@ class ChatService:
                 continue
             tool = str(getattr(observation, "tool", "") or getattr(action, "tool", "") or "")
             content = " ".join(str(getattr(observation, "content", "") or "").split())
-            reason = _suspension_reason(content, es)
+            known_tools = {str(getattr(tool, "name", "") or "")
+                           for tool in getattr(state, "tools", []) or []}
+            reason = _suspension_reason(content, es, known_tools)
             if reason:
                 add(tool or ("?" if es else "unknown tool"), reason, "failed")
 
@@ -2363,8 +2365,33 @@ class ChatService:
                 raise CodeRecipeError("that script is no longer available")
             if proposal["status"] in ("done", "running"):
                 raise CodeRecipeError("that script is already running or finished")
+            if proposal["status"] == "cancelled":
+                return {"cancelled": True, "proposal_id": str(proposal_id)}
             proposal["status"] = "cancelled"
-        return {"cancelled": True, "proposal_id": str(proposal_id)}
+        from .recipes import list_language
+        lang = list_language(str(proposal.get("question") or ""), proposal.get("lang"))
+        note = ("El script se canceló y no se ejecutó nada." if lang == "es"
+                else "The script was cancelled; nothing ran.")
+        meta = {"status": "done", "recipe": "code", "cancelled": True,
+                "proposal_id": str(proposal_id), "note": note,
+                "mode": proposal.get("mode") or "local",
+                "model": str(proposal.get("model") or "")}
+        message = None
+        try:
+            conversation_id = str(proposal.get("conversation_id") or "")
+            message = self.db.add_message(conversation_id, "assistant",
+                                          note, meta=meta)
+            self.db.touch_conversation(conversation_id)
+        except Exception:
+            message = None
+        self._changed(str(proposal.get("conversation_id") or ""))
+        if message is not None:
+            self.bus.publish("chat.done", request_id=str(proposal_id),
+                             conversation_id=str(proposal.get("conversation_id") or ""),
+                             message_id=str(message.get("id") or ""),
+                             status="done", content=note, meta=meta)
+        return {"cancelled": True, "proposal_id": str(proposal_id),
+                **({"assistant_message": message} if message is not None else {})}
 
     def _code_trap_text(self, trapped: str | None, lang: str) -> str:
         es = lang == "es"
@@ -3727,7 +3754,8 @@ def _strip_tool_markup(text: str) -> str:
     return text.strip()
 
 
-def _suspension_reason(content: str, es: bool) -> str:
+def _suspension_reason(content: str, es: bool,
+                       known_tools: set[str] | None = None) -> str:
     """A plain reason for a tool observation that did not succeed."""
     low = (content or "").lower()
     if not low:
@@ -3754,8 +3782,16 @@ def _suspension_reason(content: str, es: bool) -> str:
         return (f"la política de la app rechazó la llamada: {detail}" if es
                 else f"the app's policy refused the call: {detail}")
     if "unknown tool" in low:
-        return ("la herramienta ya no está registrada (el servidor se suspendió o cambió)" if es
-                else "the tool is no longer registered (the server was suspended or changed)")
+        name = str(content or "").split("unknown tool", 1)[-1].lstrip(": ").strip()
+        registered = {str(item).split("/", 1)[-1] for item in (known_tools or set())}
+        registered |= {str(item) for item in (known_tools or set())}
+        if name and name in registered:
+            # It existed when the run started and disappeared afterwards.
+            return ("la herramienta ya no está registrada (el servidor se suspendió o cambió)" if es
+                    else "the tool is no longer registered (the server was suspended or changed)")
+        shown = f" ({name})" if name else ""
+        return (f"el modelo pidió una herramienta que no existe{shown}; no se ejecutó nada" if es
+                else f"the model asked for a tool that does not exist{shown}; nothing ran")
     if "tool error:" in low or low.startswith("error:"):
         detail = re.sub(r"^tool error:\s*", "", content, flags=re.I)[:240]
         return (f"la herramienta falló: {detail}" if es
