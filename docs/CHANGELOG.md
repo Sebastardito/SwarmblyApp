@@ -17,8 +17,15 @@ The fixes for the App's proposed public query that the sealed bank v6 found
   run attached to a public marker or source in the clause ("registro,
   inventario, monitoreo, dato, cifra o ficha pública de X", "X en el registro
   público", "la variedad X"), or the first run in a clause headed by a lookup
-  verb, even when other words sit between the verb and the name. Every other
-  proper name is left out and reported.
+  verb, even when other words sit between the verb and the name. A clause that
+  still names a public marker but has no attached run takes its first
+  non-private run, so "el inventario público dice algo del retroceso de
+  Glaciar Lontua" keeps the glacier. Every other proper name is left out and
+  reported.
+- **Coordinated entities are targets too.** Runs joined to the target by
+  `y/e/o/u`, `and/or`, or a comma in the list continue the same target ("el
+  inventario público sobre Glaciar Lontua, Cerro Barrancas y Pico Azul"), each
+  whole and in order, unless a private signal marks one.
 - **Natural privacy cues in documents.** A sentence that calls a name private
   with `privado/a`, `propio/a`, `nuestro/a` + noun, `reservado`,
   `confidencial`, `interno`, `restringido`, `exclusivo`, "solo lo usamos",
@@ -41,6 +48,10 @@ The fixes for the App's proposed public query that the sealed bank v6 found
 - **Final safety net.** The assembled query is checked once more against every
   private-name word, folded; any survivor is dropped and recorded once in
   `removed_terms`.
+- **No starter noise in `removed_terms`.** A capitalised sentence-opening verb
+  or gerund ("Comparando con lo que vimos…") and a capitalised ordinary word
+  are grammar, not removed names; `removed_terms` lists only private terms and
+  non-target proper names.
 
 ## 0.8.1 — Privacy, team and recipe fixes (2026-11-27)
 
