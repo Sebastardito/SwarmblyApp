@@ -40,7 +40,7 @@ from typing import Any, Callable
 from . import egress
 from .inference.registry import BackendRegistry, endpoint
 from .tools import ToolBroker, ToolCall, ToolDenied, ToolSpec
-from .tools.schema import sha256_canonical
+from .tools.schema import date_format_warnings, sha256_canonical
 from .tools.standing import StandingError, StandingStore
 
 AGENT_EXTRA_HINT = (
@@ -232,7 +232,8 @@ class AgentAdapter:
             module.ToolDescriptor(
                 name=spec.id,
                 description=spec.description,
-                input_schema=copy.deepcopy(spec.input_schema),
+                input_schema=copy.deepcopy(
+                    spec.model_schema or spec.input_schema),
             )
             for spec in self.tool_specs(project_id)
         ]
@@ -555,6 +556,8 @@ class AgentAdapter:
             current_hash = spec.current_hash()
         except Exception:
             current_hash = ""
+        warnings = date_format_warnings(
+            getattr(spec, "model_schema", None) or spec.input_schema, arguments)
         return {
             "run_id": run.run_id,
             "message_id": run.message_id,
@@ -569,6 +572,7 @@ class AgentAdapter:
             "arguments": arguments,
             "arguments_json": pretty,
             "args_sha256": sha256_canonical(arguments),
+            "format_warnings": warnings,
             "why": request.why,
             "reason": str(getattr(run.state, "pending_reason", "") or ""),
             "can_remember": spec.provider == "mcp_local" and local,
