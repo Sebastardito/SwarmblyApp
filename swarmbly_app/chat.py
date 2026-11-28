@@ -2769,19 +2769,26 @@ class ChatService:
                     self._swarm_passage_peers(orchestrator)
             else:
                 documents_allowed, passage_peers, withheld_reason = True, None, ""
-            wave_passages: list[str] = []
-            if evidence and not documents_allowed:
-                documents_withheld = True
-                prompt = recipes.build_list_prompt(job.operation, wave, lang=lang)
-            else:
-                if evidence:
-                    documents_used = True
-                    wave_passages = [str(p.get("text") or "")
-                                     for passages in evidence.values()
-                                     for p in passages]
-                    document_passages.extend(wave_passages)
-                prompt = recipes.build_list_prompt(job.operation, wave, evidence,
-                                                   lang=lang)
+            evidence_passages = [str(p.get("text") or "")
+                                 for passages in evidence.values()
+                                 for p in passages]
+            # The prompt the remote wave may carry follows circle_passages.
+            # The local wave is on this device, so it always gets the
+            # evidence; whether this wave really stays local is known only
+            # after the orchestrator answers.
+            wave_passages = evidence_passages if documents_allowed else []
+            withheld_this_wave = bool(evidence and not documents_allowed)
+            prompt = recipes.build_list_prompt(
+                job.operation, wave, evidence if documents_allowed else None,
+                lang=lang)
+            local_prompt = recipes.build_list_prompt(
+                job.operation, wave, evidence if evidence else None, lang=lang)
+            if evidence and documents_allowed:
+                # These passages are offered to the wave (possibly remote):
+                # the receipt must know them to flag a sent value that
+                # contains one.
+                documents_used = True
+                document_passages.extend(evidence_passages)
             local_items = {n: item for n, item in enumerate(wave, 1)}
             wave_exec = "local"
             retried = False
@@ -2800,6 +2807,9 @@ class ChatService:
                 routed = outcome.get("routed")
                 if routed == "distributed":
                     wave_exec = "distributed"
+                    if withheld_this_wave:
+                        # This wave did leave the device without its passages.
+                        documents_withheld = True
                     metadata = outcome.get("metadata") or {}
                     wave_attempts = list(metadata.get("attempts") or [])
                     attempts.extend(wave_attempts)
@@ -2839,18 +2849,25 @@ class ChatService:
                 else:
                     local_reasons.append(str(outcome.get("reason") or
                                              "the swarm path kept this wave local"))
+                    if evidence and not documents_allowed:
+                        # Nothing left the device: the local wave reads them.
+                        documents_used = True
+                        document_passages.extend(evidence_passages)
                     try:
                         result_map, _model, retried = self._list_local_wave(
-                            orchestrator, prompt, local_items, cfg, lang,
+                            orchestrator, local_prompt, local_items, cfg, lang,
                             job.operation)
                     except Exception as exc:
                         return self._fail(request, f"local list wave {wave_no} failed: {exc}")
             else:
                 if job.where == "swarm" and orchestrator is None:
                     local_reasons.append("no orchestrator is available")
+                if evidence and not documents_allowed:
+                    documents_used = True
+                    document_passages.extend(evidence_passages)
                 try:
                     result_map, _model, retried = self._list_local_wave(
-                        orchestrator, prompt, local_items, cfg, lang,
+                        orchestrator, local_prompt, local_items, cfg, lang,
                         job.operation)
                 except Exception as exc:
                     return self._fail(request, f"local list wave {wave_no} failed: {exc}")
@@ -3062,6 +3079,9 @@ class ChatService:
                 for value in values:
                     counts[value] = counts.get(value, 0) + 1
                 winner = max(counts, key=lambda value: counts[value])
+                if self._is_missing_answer(winner):
+                    return {1: {"answer": winner, "status": "missing",
+                                "agreement": 0.0}}
                 return {1: {"answer": winner,
                             "status": "answered" if len(counts) == 1 else "disagreement",
                             "agreement": round(counts[winner] / len(replicas), 4)}}
@@ -3075,7 +3095,12 @@ class ChatService:
                     continue
                 agreement = float(entry.get("agreement") or 0.0)
                 distinct = int(entry.get("distinct_answers") or 1)
-                out[n] = {"answer": str(entry.get("value") or "").strip(),
+                value = str(entry.get("value") or "").strip()
+                if not value or self._is_missing_answer(value):
+                    out[n] = {"answer": value, "status": "missing",
+                              "agreement": 0.0}
+                    continue
+                out[n] = {"answer": value,
                           "status": "disagreement" if distinct > 1 or agreement < 0.999
                           else "answered",
                           "agreement": agreement}
@@ -3115,6 +3140,13 @@ class ChatService:
         return "the wave did not complete"
 
     @staticmethod
+    def _is_missing_answer(value: str) -> bool:
+        """A row that says the datum is absent is missing, not answered."""
+        folded = _fold_word(str(value or ""))
+        folded = re.sub(r"^[\s\"'«»¿¡(\[]+|[\s.!?;:,)\]\"'»]+$", "", folded)
+        return " ".join(folded.split()) in _MISSING_ANSWER
+
+    @staticmethod
     def _list_swarm_results(metadata: dict[str, Any], text: str,
                             local_items: dict[int, str]) -> dict[int, dict[str, Any]]:
         """Per-item results from the existing item-vote metadata, or from the
@@ -3139,16 +3171,25 @@ class ChatService:
                     continue
                 agreement = float(entry.get("agreement") or 0.0)
                 distinct = int(entry.get("distinct_answers") or 1)
-                out[n] = {"answer": str(entry.get("value") or "").strip(),
+                value = str(entry.get("value") or "").strip()
+                if not value or ChatService._is_missing_answer(value):
+                    out[n] = {"answer": value, "status": "missing",
+                              "agreement": 0.0}
+                    continue
+                out[n] = {"answer": value,
                           "status": "disagreement" if distinct > 1 or agreement < 0.999
                           else "answered",
                           "agreement": agreement}
             return out
         parsed = _parse_items(text or "", local_items)
-        return {n: {"answer": str(parsed.get(n) or "").strip(),
-                    "status": "answered" if parsed.get(n) else "missing",
-                    "agreement": 1.0 if parsed.get(n) else 0.0}
-                for n in local_items}
+        out = {}
+        for n in local_items:
+            value = str(parsed.get(n) or "").strip()
+            missing = not value or ChatService._is_missing_answer(value)
+            out[n] = {"answer": value,
+                      "status": "missing" if missing else "answered",
+                      "agreement": 0.0 if missing else 1.0}
+        return out
 
     def _finish_distributed(self, request: ActiveRequest, text: str,
                             metadata: dict[str, Any],
