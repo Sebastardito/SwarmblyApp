@@ -152,7 +152,6 @@ class UpdateService:
         self._checking = False
         self._release: dict[str, Any] | None = None
         self._assets: dict[str, dict[str, Any]] = {}
-        self._checksums: dict[str, str] | None = None
         self.last_check_at: float | None = None
         self.last_error = ""
         self._receipts: list[dict[str, Any]] = []
@@ -306,7 +305,6 @@ class UpdateService:
                 self._release = release
                 self._assets = {asset["name"]: asset
                                 for asset in release["assets"]}
-                self._checksums = None
                 self.last_check_at = time.time()
                 self.last_error = ""
             self._remember(list(ledger.events), "ok")
