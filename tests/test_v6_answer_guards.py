@@ -34,6 +34,8 @@ def test_a10_a_figure_absent_from_the_result_is_flagged():
         "El dato es 999 kg.", ["14,2 kg", "¿Cuánto pesa?"]) == ["999"]
     assert _unsupported_answer_figures(
         "El dato es 14,2 kg.", ["14,2 kg"]) == []
+    assert _unsupported_answer_figures(
+        "El dato es 0 kg.", ["14,2 kg"]) == ["0"]
 
 
 class _FakeAgent:

@@ -66,13 +66,22 @@ def _observation_texts(run: Any) -> list[str]:
     return out
 
 
+_ANSWER_FIGURE = re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*)\s?%?")
+
+
+def _answer_figures(text: str) -> set[str]:
+    """Every figure, including a lone 0 or 1 (a missing tool datum)."""
+    from .compose import _CITE, _canon
+    return {_canon(match.group(1))
+            for match in _ANSWER_FIGURE.finditer(_CITE.sub(" ", str(text or "")))}
+
+
 def _unsupported_answer_figures(answer: str, allowed_texts: list[str]) -> list[str]:
     """Figures in the answer that no tool observation, question or document has."""
-    from .compose import _figures
     allowed: set[str] = set()
     for text in allowed_texts:
-        allowed |= _figures(str(text or ""))
-    return sorted(_figures(str(answer or "")) - allowed)
+        allowed |= _answer_figures(str(text or ""))
+    return sorted(_answer_figures(str(answer or "")) - allowed)
 
 
 @dataclass
