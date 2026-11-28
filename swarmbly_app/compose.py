@@ -252,6 +252,12 @@ def _sentence_spans(line: str) -> list[tuple[int, int]]:
     return [(a, b) for a, b in spans if b > a]
 
 
+def _all_figures(text: str) -> set[str]:
+    """Every number, including a lone 0 (which :func:`_figures` skips)."""
+    return {_canon(match.group(1))
+            for match in _NUMBER.finditer(_CITE.sub(" ", str(text or "")))}
+
+
 def _entity_names(text: str) -> list[str]:
     """Multi-word capitalised names, with the question guard's own tokenizer."""
     from .web_search import _capital_runs, _marker_run, _question_entries
@@ -338,7 +344,7 @@ def entity_mismatch(question: str, sources: list[dict[str, Any]],
                          and _fold(asked) not in _fold(text)]
         foreign_figures: set[str] = set()
         for text in foreign_texts:
-            foreign_figures |= _figures(text)
+            foreign_figures |= _all_figures(text)
         return {"asked": asked, "other": other,
                 "foreign_figures": sorted(foreign_figures),
                 "passages": len(foreign_texts)}
@@ -395,7 +401,7 @@ def abstain_foreign_claims(answer: str, mismatch: dict[str, Any] | None,
             sentence = line[start:end]
             folded = _fold(sentence)
             if (folded_asked in folded
-                    and (_figures(sentence) & foreign)
+                    and (_all_figures(sentence) & foreign)
                     and "no consta" not in folded
                     and "no record" not in folded):
                 pieces.append(abstention)
