@@ -239,12 +239,13 @@ class UpdateService:
 
     @contextlib.contextmanager
     def _egress(self, url: str, reason: str, *,
-                kind: str = egress.UPDATE) -> Iterator[egress.Ledger]:
+                kind: str = egress.UPDATE,
+                nbytes: int = 0) -> Iterator[egress.Ledger]:
         """Run one request inside a ledger with the third-party policy."""
         with egress.request_ledger("updates") as ledger:
             with egress.purpose(kind):
                 try:
-                    egress.check_call(url, 0, reason, kind=kind,
+                    egress.check_call(url, nbytes, reason, kind=kind,
                                       destination_class=egress.THIRD_PARTY)
                 except egress.EgressDenied as exc:
                     raise UpdateError("egress_denied", str(exc)) from exc
@@ -414,7 +415,8 @@ class UpdateService:
                               "the release has no SHA256SUMS asset")
         with self._egress(
                 checksum["url"],
-                "descarga de SHA256SUMS de la actualización") as ledger:
+                "descarga de SHA256SUMS de la actualización",
+                nbytes=int(checksum.get("size") or 0)) as ledger:
             text = self._http_text(checksum["url"], MAX_CHECKSUM_BYTES)
         self._remember(list(ledger.events), "checksums")
         return text
@@ -447,7 +449,8 @@ class UpdateService:
         total = 0
         with self._egress(
                 asset["url"],
-                "descarga de una actualización (sin instalar)") as ledger:
+                "descarga de una actualización (sin instalar)",
+                nbytes=int(asset.get("size") or 0)) as ledger:
             try:
                 with open(partial, "wb") as handle:
                     for chunk in self._http_chunks(asset["url"],

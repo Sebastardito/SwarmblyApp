@@ -154,6 +154,8 @@ def test_download_is_written_only_after_the_checksum_matches(app_state,
     target = app_state.dirs.root / "downloads" / "Swarmbly-0.9.0.dmg"
     assert target.read_bytes() == PAYLOAD
     assert target.stat().st_mode & 0o777 == 0o600
+    receipt = app_state.updates.status()["receipts"][-1]
+    assert receipt["destinations"][0]["bytes"] == len(PAYLOAD)
 
 
 def test_a_checksum_mismatch_leaves_no_file(app_state, monkeypatch):
