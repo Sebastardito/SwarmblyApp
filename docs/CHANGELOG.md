@@ -1,5 +1,47 @@
 # Changelog
 
+## Unreleased — 0.8.2
+
+The fixes for the App's proposed public query that the sealed bank v6 found
+(defects A1–A4). The version is not bumped yet.
+
+**Privacy of proposed public queries.**
+
+- **Sentence ends are tokens again.** A final `.`, `?`, `!` or `…` no longer
+  stays inside the previous word, so a lookup verb that opens the second
+  sentence ("… medida extraña. Compara Colmenar Tresmilla …") is read as a
+  sentence starter and the requested entity survives. Decimals (`3.5`,
+  `14,2`), common abbreviations (`Sr.`, `Dra.`, `etc.`, `p. ej.`, `e.g.`),
+  initials (`J. Pérez`) and codes (`K-12`) keep their internal punctuation.
+- **One public target per clause.** The entity is, in order, the capitalised
+  run attached to a public marker or source in the clause ("registro,
+  inventario, monitoreo, dato, cifra o ficha pública de X", "X en el registro
+  público", "la variedad X"), or the first run in a clause headed by a lookup
+  verb, even when other words sit between the verb and the name. Every other
+  proper name is left out and reported.
+- **Natural privacy cues in documents.** A sentence that calls a name private
+  with `privado/a`, `propio/a`, `nuestro/a` + noun, `reservado`,
+  `confidencial`, `interno`, `restringido`, `exclusivo`, "solo lo usamos",
+  "no se publica", "no lo publicamos", "no lo compartimos", "no figura en el
+  registro público", or their English equivalents (`private`, `our own`,
+  `internal`, `confidential`, `restricted`, `not published`, `we only use`,
+  `not shared`) now marks it. Publication phrases ("se publica", "es público",
+  "figura en el registro público") do not.
+- **Private fragments are removed in every form.** Once a name is private, its
+  distinctive words leave the proposal wherever they appear, in any case and
+  with or without accents, including lower-case mid-sentence and alone. Common
+  words (`río`, `norte`, `bajo`, `valle`, `san`, …) stay when they appear on
+  their own; a word that is also part of the public target stays inside the
+  target.
+- **No passage words.** The proposed query is built only from the question
+  (after removals) and the public glossary equivalents. The old
+  `_binomial_names` "defined names" pass read scientific names out of the
+  retrieved passages and could put a document's word — even a private one —
+  into a query that never named it; model keywords no longer add words either.
+- **Final safety net.** The assembled query is checked once more against every
+  private-name word, folded; any survivor is dropped and recorded once in
+  `removed_terms`.
+
 ## 0.8.1 — Privacy, team and recipe fixes (2026-11-27)
 
 Swarmbly AI 3.5.1. The fixes for what the sealed bank v5 found in 0.8.0. Bank
