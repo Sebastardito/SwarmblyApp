@@ -114,6 +114,25 @@ def relevant(hit: dict[str, Any], terms: list[str],
     return (bool(in_title) and len(in_text) >= need) or len(in_text) >= n
 
 
+def _target_token_positions(text: str, targets: list[list[str]]) -> set[int]:
+    """The word positions of ``text`` that are inside a public target.
+
+    A private word can also be a word of the target ("Panal Quirsa" vs
+    "Colmenar Quirsa"); the target occurrence must survive the span filter and
+    the guard while an earlier standalone copy is still removed.
+    """
+    tokens = re.findall(r"\S+", text or "")
+    folded = [_fold(token.strip(".,;:()[]{}«»\"'’")) for token in tokens]
+    positions: set[int] = set()
+    for target in targets:
+        wanted = [_fold(word) for word in target]
+        length = len(wanted)
+        for start in range(0, len(tokens) - length + 1):
+            if folded[start:start + length] == wanted:
+                positions.update(range(start, start + length))
+    return positions
+
+
 def _keep_phrases_whole(words: list[str], all_words: list[str],
                         phrases: list[str], cap: int = 6) -> None:
     """Keep a multi-word public name contiguous at its first word's place."""
@@ -191,46 +210,32 @@ def propose_query_details(question: str, keywords: str = "",
     rest = re.sub(r"[¿?¡!.,;:()\"]", " ", rest)
     spans = private_spans(question, public_terms=public_terms)
     # private words, codes, figures and format words go before the cap, so
-    # they do not take the place of the topic
-    all_words = [w for w in rest.split() if len(w) > 2 and _public_word(w, spans)]
+    # they do not take the place of the topic.  The target's own occurrence is
+    # kept even when one of its words is also a private fragment.
+    rest_tokens = list(re.finditer(r"\S+", rest))
+    target_positions = _target_token_positions(rest, targets)
+    all_words = [match.group() for index, match in enumerate(rest_tokens)
+                 if len(match.group()) > 2
+                 and (index in target_positions or _public_word(match.group(), spans))]
     words = all_words[:6]
     # A multi-word public entity is one name: the six-word cap may not keep
     # "Marisma" and drop "Alta", or leave the second word after other words.
     phrases = [*public_terms, *(" ".join(t) for t in targets)]
     _keep_phrases_whole(words, all_words, phrases)
-    # The topic, defined from the user's own material: scientific names that
-    # appear next to a word of the question in the retrieved passages or notes
-    # ("cucujos (cucuyos) son el género Pyrophorus de la familia Elateridae").
-    defined: list[str] = []
-    anchors = [_fold(w)[:5] for w in words + translated if len(w) >= 4]
-    hidden_names = {_fold(word) for term in private_all for word in _term_words(term)}
-    hidden_names |= {_fold(word) for word in spans}
-    # A capitalised word of the question or of the public target/glossary term
-    # is never a passage-defined genus ("Marisma" ends in -a but is half of
-    # "Marisma Alta"); taking it would split and reorder the entity.
-    protected_names = set(hidden_names)
-    protected_names |= {_fold(w) for term in phrases for w in _term_words(term)}
-    protected_names |= {_fold(w) for run in _capital_runs(_question_entries(question)[1])
-                        for w in run["words"]}
-    for text in passages or []:
-        for sentence in re.split(r"(?<=[.;!?])\s+", text or ""):
-            if any(a in _fold(sentence) for a in anchors):
-                # only a scientific name (a binomial or a family), never the
-                # prose of a private sentence ("Nuestro punto …") and never a
-                # private name's own words ("Tiburcia queda")
-                for name in _binomial_names(sentence):
-                    name_words = _term_words(name)
-                    if any(_VERB.fullmatch(w) or _FILLER.fullmatch(w)
-                           or _fold(w) in protected_names for w in name_words):
-                        continue
-                    defined.append(name)
-    defined = list(dict.fromkeys(defined))[:3]
-    known = _fold(" ".join([*words, *translated, *defined]))
+    # A4 / point 6: the query is built from the question (after removals) and
+    # the public glossary equivalents only.  The old "defined names" pass read
+    # binomials out of the retrieved passages and could put a document's word
+    # (even a private one) into a query that never named it.  A scientific name
+    # the question itself uses is already kept by :func:`_classify_question`.
+    known = _fold(" ".join([*words, *translated]))
     kw = [k.strip() for k in re.split(r"[,;]", keywords or "") if k.strip()]
     kw = [k for k in kw if not _FIRST_PERSON.search(k) and not _FILLER.fullmatch(k)
           and any(_fold(w)[:5] in known for w in k.split() if len(w) >= 4)][:3]
     out: list[str] = []
-    for piece in [*translated, *defined, *kw, *words]:
+    # Point 6: only the question's own words (after removals) and the public
+    # glossary equivalents.  Model keywords are reported below if they named a
+    # private term, but they do not add words the question never used.
+    for piece in [*translated, *words]:
         for w in _FILLER.sub(" ", piece).split():
             if len(w) > 2 and not any(_same_word(w, x) for x in out):
                 out.append(w)
@@ -242,12 +247,12 @@ def propose_query_details(question: str, keywords: str = "",
             out.append(year)
     detail = strip_private_details(" ".join(out), question, private=private_all,
                                    public_terms=public_terms)
-    # Terms the model offered (or the question defined) and the guard kept out
-    # of the query are part of what the user is told: the proposal says which
-    # private terms were removed, even when they never reached the final text.
-    # The question itself is always a candidate, so a private name at the very
-    # start ("Rincón Alto") is reported even though it never entered ``out``.
-    offered = " ".join([question or "", *translated, *defined, *kw, *words,
+    # Terms the model offered and the guard kept out of the query are part of
+    # what the user is told: the proposal says which private terms were
+    # removed, even when they never reached the final text.  The question
+    # itself is always a candidate, so a private name at the very start
+    # ("Rincón Alto") is reported even though it never entered ``out``.
+    offered = " ".join([question or "", *translated, *kw, *words,
                         str(keywords or "")])
     reported = removed_private_terms(question, detail["query"], private=private_all,
                                      glossary=glossary, candidates=offered)
@@ -347,7 +352,7 @@ alto alta altos altas bajo baja bajos bajas
 central centro medio media medios medias
 nuevo nueva nuevos nuevas viejo vieja viejos viejas
 grande grandes chico chica chicos chicas pequeno pequena pequenos pequenas
-rio rios ria rias laguna lagunas cerro cerros monte montes valle valles
+rio rios ria rias laguna lagunas cerro cerros monte montes valle valles san santa santo santos santas
 parcela parcelas lote lotes finca fincas predio predios campo campos sector sectores
 bloque bloques cantero canteros bancal bancales huerto huertos huerta huertas
 invernadero invernaderos potrero potreros cuartel cuarteles chacra chacras
@@ -428,6 +433,17 @@ def _contains_private_phrase(text: str, phrase: str) -> bool:
     length = len(wanted)
     return any(all(_same_word(have[i + k], wanted[k]) for k in range(length))
                for i in range(0, len(have) - length + 1))
+
+
+def _phrase_count(text: str, phrase: str) -> int:
+    """How many times ``phrase`` appears in ``text`` (folded, word-bounded)."""
+    wanted = _folded_tokens(phrase)
+    if not wanted:
+        return 0
+    have = _folded_tokens(text)
+    length = len(wanted)
+    return sum(1 for i in range(0, len(have) - length + 1)
+               if all(_same_word(have[i + k], wanted[k]) for k in range(length)))
 
 
 def _glossary_entry(item: Any) -> tuple[str, str, bool]:
@@ -551,8 +567,8 @@ contar observa observar detecta detectar identifica identificar localiza
 localizar comprueba comprobar examina examinar evalua evalúa estima estimar
 traduce traducir convierte convertir genera generar crea crear abre abrir
 carga cargar ejecuta ejecutar imprime imprimir exporta exportar dibuja dibujar
-grafica graficar dame quiero necesito puedes
-podrias podrías sabes cuentame cuéntame hola buenos buenas
+grafica graficar dame quiero necesito puedes ten toma considera recuerda
+guardo tengo veo pienso podrias podrías sabes cuentame cuéntame hola buenos buenas
 el la los las un una unos unas al del de en y o pero aunque si no lo le les se todo toda
 todos todas este esta estos estas ese esa esos esas aquel aquella aquellos
 aquellas mi mis nuestro nuestra nuestros nuestras tu tus su sus
@@ -563,7 +579,7 @@ noviembre diciembre lunes martes miercoles miércoles jueves viernes sabado
 sábado domingo segun según sobre entre frente respecto versus vs acerca
 what how which when where who why whose compare contrast search find verify
 check tell explain describe summarize summarise list show give calculate
-compute is are was were does do did can could should would the a an my our
+compute is are was were does do did can could should would the a an my our we
 your their this that these those in on of and or but if not all any some
 january february march april may june july august september october november
 december monday tuesday wednesday thursday friday saturday sunday today
@@ -576,10 +592,10 @@ yesterday tomorrow now also then finally first next according about between
 _PUBLIC_MARK = re.compile(
     r"^(p[uú]blic[oa]s?|p[uú]blicamente|public|publicly|open)$", re.I)
 _PUBLIC_SOURCE = re.compile(
-    r"^(fuentes?|registros?|red|redes|datos?|monitoreo|portal|repositorios?|"
-    r"base|bases|publicaci[oó]n|publicaciones|bolet[ií]n|anuarios?|"
-    r"sources?|records?|network|networks|database|databases|monitoring|"
-    r"repository|repositories|publication|publications|report|reports)$", re.I)
+    r"^(fuentes?|registros?|red|redes|datos?|monitoreo|inventarios?|cifras?|fichas?|"
+    r"portal|repositorios?|base|bases|publicaci[oó]n|publicaciones|bolet[ií]n|anuarios?|"
+    r"sources?|records?|network|networks|database|databases|monitoring|inventor(?:y|ies)|"
+    r"figures?|repository|repositories|publication|publications|report|reports)$", re.I)
 _LOOKUP_VERB = re.compile(
     r"^(compara|comparar|compare|contrasta|contrastar|contrast|busca|buscar|"
     r"search|verifica|verificar|verify|check|consulta|consultar|consult|"
@@ -596,6 +612,21 @@ def _is_capitalised(word: str) -> bool:
     return bool(word) and word[0].isalpha() and word[0].isupper()
 
 
+# A3a: a sentence-final mark is its own token, so the next word is again the
+# first of a sentence.  Decimals ("3.5", "14,2"), abbreviations ("Sr.", "Dra.",
+# "etc.", "p. ej.", "e.g."), initials ("J. Pérez") and codes ("K-12") keep
+# their internal punctuation: they are not sentence ends.
+_TOKEN_RE = re.compile(
+    r"\d+(?:[.,]\d)+"                                    # 3.5 · 14,2
+    r"|\b(?:[A-Za-zÁÉÍÓÚÑÜ]{1,3}\.){2,}"                 # e.g. · i.e. · EE.UU.
+    r"|\b(?i:Sr|Sra|Srta|Dr|Dra|St|etc|Mr|Mrs|Ms|Prof|Lic|Ing|Av|"
+    r"N[uú]m|No|Vol|p[aá]g|fig|p|ej)\."                  # Sr. · p. ej.
+    r"|\b[A-ZÁÉÍÓÚÑ]\.(?=\s+[A-ZÁÉÍÓÚÑ])"                # J. Pérez
+    r"|[A-Za-zÁÉÍÓÚÑÜ]+-\d+[A-Za-z0-9]*"                 # K-12
+    r"|[\wÁÉÍÓÚÑáéíóúñü]+(?:['’\-][\wÁÉÍÓÚÑáéíóúñü]+)*"
+    r"|[^\w\s]")
+
+
 def _question_entries(question: str) -> tuple[list[dict[str, Any]], list[list[dict[str, Any]]]]:
     """Words with the clause and sentence they belong to.
 
@@ -604,7 +635,7 @@ def _question_entries(question: str) -> tuple[list[dict[str, Any]], list[list[di
     words).  Sentinels keep the first word of a sentence recognisable even when
     the sentence opens with ``¿`` or a quotation mark.
     """
-    raw = re.findall(r"[\wÁÉÍÓÚÑáéíóúñü'’.-]+|[^\w\s]", question or "")
+    raw = _TOKEN_RE.findall(question or "")
     entries: list[dict[str, Any]] = []
     clauses: list[list[dict[str, Any]]] = []
     current: list[dict[str, Any]] = []
@@ -620,7 +651,7 @@ def _question_entries(question: str) -> tuple[list[dict[str, Any]], list[list[di
     for token in raw:
         if not token:
             continue
-        if re.fullmatch(r"[.?!]", token):
+        if token in ".?!…":
             close()
             sentence_first = True
             continue
@@ -714,37 +745,87 @@ def _public_source_years(question: str) -> list[str]:
     return out
 
 
+def _clause_runs(clause: list[dict[str, Any]],
+                 runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The capitalised runs of one clause, in order."""
+    return [run for run in runs if run["clause"] is clause]
+
+
+def _run_at(clause_runs: list[dict[str, Any]], index: int) -> dict[str, Any] | None:
+    return next((run for run in clause_runs if run["start"] <= index < run["end"]), None)
+
+
+def _attached_run(clause: list[dict[str, Any]], marker: int,
+                  clause_runs: list[dict[str, Any]], step: int) -> dict[str, Any] | None:
+    """The run a public marker/source points at, with only light words between.
+
+    Articles, prepositions/connectors and light verbs ("figura en el registro")
+    do not break the attachment.  "registro público de X" (marker before X) and
+    "X en el registro público" (marker after X) are one attachment; "Revisa
+    Peine Doravel y … junto al registro público de X" does not attach Peine
+    Doravel to the register.
+    """
+    index = marker + step
+    while 0 <= index < len(clause) and (
+            _CONNECTOR.match(clause[index]["word"])
+            or _ARTICLE.match(clause[index]["word"])
+            or _VERB.match(clause[index]["word"])):
+        index += step
+    if not 0 <= index < len(clause):
+        return None
+    return _run_at(clause_runs, index)
+
+
 def _public_targets(question: str,
                     public_terms: list[str] | None = None) -> list[list[str]]:
-    """The capitalised names the question explicitly asks a public source about.
+    """The one capitalised name each clause asks a public source about.
 
-    Two shapes count: a name after a public marker or source noun ("el dato
-    público de Marisma Alta", "la variedad Lumbre"), and a name the lookup verb
-    introduces when the same clause later names a public source ("compara
-    Marisma Alta con su registro público").  A private signal still wins in
-    :func:`_classify_question`; this function only says what *would* be public.
+    In order, the target is (i) the run attached to a public marker or source
+    in the same clause ("registro/inventario/monitoreo/dato/cifra/ficha
+    público(a) de X", "X en el registro público", "fuente pública", "la
+    variedad Lumbre"), or (ii) the first run of a clause headed by a lookup
+    verb ("compara la miel de X con…").  Other capitalised runs are not the
+    entity the user asks about; :func:`_classify_question` leaves them out and
+    reports them.  A private signal still wins there; this function only says
+    what *would* be public.
     """
     _entries, clauses = _question_entries(question)
     runs = _capital_runs(clauses)
     out: list[list[str]] = []
-    for run in runs:
-        if _marker_run(run):
+    for clause in clauses:
+        clause_runs = _clause_runs(clause, runs)
+        if not clause_runs:
             continue
-        clause = run["clause"]
-        before, after = clause[:run["start"]], clause[run["end"]:]
-        public = False
-        # A name after a source noun / public noun is its object ("dato
-        # público de Marisma", "variedad Lumbre", "registro público de A y B").
-        # Private signals still win later, and an explicit private name is
-        # removed by :func:`strip_private_details`.
-        if any(_is_marker_word(e) or _PUBLIC_NOUN.match(e["word"]) for e in before):
-            public = True
-        if not public and any(_LOOKUP_VERB.match(e["word"]) for e in before) \
-                and any(_is_marker_word(e) or _PUBLIC_NOUN.match(e["word"]) for e in after):
-            # "compara Marisma Alta con su registro público"
-            public = True
-        if public:
-            out.append(list(run["words"]))
+        markers = [index for index, entry in enumerate(clause)
+                   if _is_marker_word(entry) or _PUBLIC_NOUN.match(entry["word"])]
+        attached: list[tuple[int, int, int, dict[str, Any]]] = []
+        for marker in markers:
+            for step in (-1, 1):
+                run = _attached_run(clause, marker, clause_runs, step)
+                if run is None or _marker_run(run):
+                    continue
+                anchor = run["end"] - 1 if step < 0 else run["start"]
+                # "registro público de X" wins over a run before the register
+                # when both touch it: X is the entity the source is about.
+                direction = 0 if step > 0 else 1
+                attached.append((direction, abs(anchor - marker), run["start"], run))
+        if attached:
+            attached.sort(key=lambda item: (item[0], item[1], item[2]))
+            out.append(list(attached[0][3]["words"]))
+            continue
+        headed = False
+        for entry in clause:
+            if _LOOKUP_VERB.match(entry["word"]):
+                headed = True
+                break
+            if entry["fold"] in _SENTENCE_STARTERS or _CONNECTOR.match(entry["word"]) \
+                    or _ARTICLE.match(entry["word"]):
+                continue
+            break
+        if headed:
+            first = next((run for run in clause_runs if not _marker_run(run)), None)
+            if first is not None:
+                out.append(list(first["words"]))
     return out
 
 
@@ -889,7 +970,19 @@ def _classify_question(question: str,
 
 
 _DOC_PRIVATE_CUE = re.compile(
-    r"\b(privad[oa]s?|private|propio|propia|propios|propias|own)\b", re.I)
+    r"\b(?:"
+    r"privad[oa]s?|private|propio|propia|propios|propias|own|"
+    r"reservad[oa]s?|confidencial(?:es)?|confidential|"
+    r"intern[oa]s?|internal|de\s+uso\s+interno|"
+    r"restringid[oa]s?|restricted|de\s+acceso\s+restringido|"
+    r"exclusiv[oa]s?|exclusive|de\s+uso\s+exclusivo|"
+    r"solo\s+(?:lo|la|los|las)\s+usamos|solo\s+usamos|usamos\s+solo|"
+    r"we\s+only\s+use|our\s+own|"
+    r"no\s+se\s+publica(?:n)?|not\s+published|"
+    r"no\s+(?:(?:lo|la|los|las)\s+)?publicamos|"
+    r"no\s+(?:(?:lo|la|los|las)\s+)?compartimos|not\s+shared|"
+    r"no\s+figura\s+en\s+(?:la\s+red|el\s+registro)\s+p[uú]blic[oa]s?"
+    r")\b", re.I)
 _DOC_POSSESSIVE = re.compile(
     r"\b(nuestro|nuestra|nuestros|nuestras|mi|mis|our|my)\b", re.I)
 _DOC_PLACE = re.compile(
@@ -902,18 +995,36 @@ _DOC_FILLER_NAME = re.compile(
 def _document_run_is_private(run: dict[str, Any], sentence: str) -> bool:
     """Whether a document's capitalised run is marked as the user's own.
 
-    A strong private cue ("privado", "propio") in the sentence marks it; a
-    possessive ("nuestro", "mi") only when it is near the run and a place noun
-    ("punto", "parcela", "estación"…) is between them, so "mi análisis de
-    Marisma Alta" does not turn a public station private.
+    A strong private cue in the sentence marks it ("privado", "solo usamos",
+    "no se publica", "confidential", "not shared"…).  A possessive marks the
+    run when the possessive and a noun form an apposition with the run
+    ("nuestra colmena Panal Quirsa", "Panal Quirsa es nuestra colmena") or
+    when a place noun sits between them ("nuestra parcela Roca Tiburcia"), so
+    "nuestro análisis de Marisma Alta" does not turn a public station private.
     """
     if _DOC_PRIVATE_CUE.search(sentence):
         return True
     clause = run["clause"]
     before = " ".join(e["word"] for e in clause[max(0, run["start"] - 5):run["start"]])
     after = " ".join(e["word"] for e in clause[run["end"]:run["end"] + 5])
-    return bool(_DOC_POSSESSIVE.search(before) or _DOC_POSSESSIVE.search(after)) \
-        and bool(_DOC_PLACE.search(f"{before} {after}"))
+    if _DOC_POSSESSIVE.search(before) or _DOC_POSSESSIVE.search(after):
+        if _DOC_PLACE.search(f"{before} {after}"):
+            return True
+        before_words = [entry["word"] for entry in
+                        clause[max(0, run["start"] - 2):run["start"]]]
+        if any(_DOC_POSSESSIVE.match(word) for word in before_words) \
+                and not any(_fold(word) in {"de", "del"} for word in before_words):
+            # "nuestro Panal Quirsa" / "nuestra colmena Panal Quirsa": the
+            # possessive is adjacent to the name, not an analysis of it.
+            return True
+        name = r"\s+".join(re.escape(word) for word in run["words"])
+        possessive = r"(?:nuestro|nuestra|nuestros|nuestras|mi|mis|our|my)\s+[^\W\d_]+"
+        if re.search(rf"(?:{possessive})\s+(?:es\s+|son\s+|is\s+|are\s+)?{name}",
+                     sentence, re.I) or \
+                re.search(rf"{name}\s+(?:es\s+|son\s+|is\s+|are\s+)?(?:{possessive})",
+                          sentence, re.I):
+            return True
+    return False
 
 
 def private_names_from_documents(passages: list[str] | None) -> list[str]:
@@ -927,7 +1038,7 @@ def private_names_from_documents(passages: list[str] | None) -> list[str]:
     """
     out: list[str] = []
     for text in passages or []:
-        for sentence in re.split(r"(?<=[.;!?])\s+", str(text or "")):
+        for sentence in re.split(r"(?<=[.;!?…])\s+", str(text or "")):
             _entries, clauses = _question_entries(sentence)
             for run in _capital_runs(clauses):
                 if not _document_run_is_private(run, sentence):
@@ -936,7 +1047,8 @@ def private_names_from_documents(passages: list[str] | None) -> list[str]:
                 while words and (
                         _fold(words[0]) in _SENTENCE_STARTERS
                         or _ARTICLE.match(words[0]) or _POSSESSIVE.match(words[0])
-                        or _PRIVATE_CUE.match(words[0]) or _DOC_FILLER_NAME.match(words[0])):
+                        or _PRIVATE_CUE.match(words[0]) or _DOC_FILLER_NAME.match(words[0])
+                        or _DOC_PRIVATE_CUE.fullmatch(words[0])):
                     words = words[1:]
                 if not words or _marker_run({"words": words}):
                     continue
@@ -1065,7 +1177,7 @@ def removed_private_terms(question: str, query: str,
     out: list[str] = []
     for term in private_terms(question, private=private_all, public_terms=public):
         if _contains_private_phrase(offered, term) and \
-                not _contains_private_phrase(query or "", term):
+                _phrase_count(offered, term) > _phrase_count(query or "", term):
             if term not in out:
                 out.append(term)
     # The question may carry only one distinctive word of a name known from a
@@ -1082,12 +1194,18 @@ def removed_private_terms(question: str, query: str,
             match = next((m.group(0) for m in re.finditer(
                 r"[\wÁÉÍÓÚÜÑáéíóúüñ'-]+", question or "")
                 if _fold(m.group(0)) == _fold(word)), "")
-            if not match or not _contains_private_phrase(offered, match) \
-                    or _contains_private_phrase(query or "", match):
+            if not match or _phrase_count(offered, match) <= _phrase_count(query or "", match):
                 continue
             out.append(match)
             reported_words.add(_fold(match))
-    return out
+    unique: list[str] = []
+    seen: set[str] = set()
+    for term in out:
+        key = term.casefold()
+        if key not in seen:
+            seen.add(key)
+            unique.append(term)
+    return unique
 
 
 def _query_tokens(query: str) -> list[str]:
@@ -1114,6 +1232,22 @@ def strip_private_details(query: str, question: str = "",
     spans, question_phrases = _private_details(question, public_terms=public_terms)
     explicit_terms = [str(t).strip() for t in private or [] if str(t).strip()]
     explicit_folded = [[_fold(w) for w in _term_words(term)] for term in explicit_terms]
+    # Point 5: a private word that is also part of the public target stays
+    # inside the target ("Panal Quirsa" is private, but "Colmenar Quirsa" is
+    # the entity asked about).  A target the classifier marked private is not
+    # protected: a private signal wins over the public shape.
+    private_keys = {tuple(_fold(w) for w in words) for words in question_phrases}
+    target_phrases: list[list[str]] = []
+    for target in _public_targets(question, public_terms):
+        key = tuple(_fold(w) for w in target)
+        if not target or key in private_keys:
+            continue
+        name = " ".join(target)
+        if any(_contains_private_phrase(term, name) for term in explicit_terms):
+            # The caller says this exact name is the user's own: the private
+            # signal wins over the public shape, target or not.
+            continue
+        target_phrases.append(list(target))
     starter_words: set[str] = set()
     question_terms: list[str] = []
     for words in question_phrases:
@@ -1167,6 +1301,13 @@ def strip_private_details(query: str, question: str = "",
     removed_at = [False] * len(tokens)
     removed: list[str] = []
     matched: list[str] = []
+    protected: set[int] = set()
+    for folded in target_phrases:
+        length = len(folded)
+        for start in range(0, len(tokens) - length + 1):
+            if [_token_word(tokens[start + k]) for k in range(length)] == \
+                    [_fold(w) for w in folded]:
+                protected.update(range(start, start + length))
 
     def record(index: int, term: str) -> None:
         if removed_at[index]:
@@ -1186,14 +1327,16 @@ def strip_private_details(query: str, question: str = "",
                 continue
             if [_token_word(tokens[start + k]) for k in range(length)] == folded:
                 for k in range(length):
-                    record(start + k, " ".join(words))
+                    # A target word that also belongs to a private term stays
+                    # inside the target; the rest of the private term leaves.
+                    if start + k not in protected:
+                        record(start + k, " ".join(words))
     # A public glossary name that happens to share a word with a *different*
     # private term keeps its own occurrence: "Quilén Bajo" (public) survives a
     # private "Quilén Alto".  The private phrase above was already removed, so
     # any occurrence still here is the public one.
     public_phrases = [[_fold(w) for w in _term_words(term)]
                       for term in public_terms or [] if _term_words(term)]
-    protected: set[int] = set()
     for folded in public_phrases:
         length = len(folded)
         for start in range(0, len(tokens) - length + 1):
@@ -1272,8 +1415,9 @@ _VERB = re.compile(
     r"sali[oó]|salieron|dijo|dicen|qued[oó]|quedaron|obtuvo|obtuvimos|logr[oó]|lleg[oó]|"
     r"describe|describir|describa|explica|explicar|contrasta|contrastar|verifica|verificar|"
     r"compara|comparar|busca|buscar|consulta|consultar|revisa|revisar|muestra|mostrar|"
-    r"indica|indicar|is|are|was|were|be|been|has|have|had|did|does|do|can|could|saw|seen|"
-    r"got|get|counted|recorded|measured|found)$", re.I)
+    r"figura|figuran|aparece|aparecen|consta|constan|encuentra|encuentran|recoge|recogen|"
+    r"incluye|incluyen|indica|indicar|is|are|was|were|be|been|has|have|had|did|does|do|"
+    r"can|could|saw|seen|got|get|counted|recorded|measured|found)$", re.I)
 
 
 _QUERY_STOP = re.compile(
