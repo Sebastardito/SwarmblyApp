@@ -3321,6 +3321,25 @@ class ChatService:
                             entry["executor"] = executor
                     elif executor:
                         entry["executor"] = executor
+                    circle_send = next(
+                        (item for item in distributed.get("request_sent_to_circle") or []
+                         if isinstance(item, dict)
+                         and str(item.get("step") or "") == str(att.get("task") or "")
+                         and str(item.get("circle_name") or "") == str(entry.get("circle_name") or "")
+                         and str(item.get("member_name") or "") == str(entry.get("member_name") or "")),
+                        None)
+                    if circle_send:
+                        # A6: the step carried the user's complete request on
+                        # purpose, to an admitted member of a trusted circle.
+                        entry["request_sent_to_circle"] = True
+                        circle_label = (str(circle_send.get("circle_name") or "")
+                                        or str(circle_send.get("circle_id") or ""))
+                        member_label = str(circle_send.get("member_name") or "")
+                        note = f"petición completa enviada al círculo {circle_label}"
+                        if member_label:
+                            note += f" (miembro {member_label})"
+                        entry["motivo"] = (f"{entry.get('motivo', '')}; {note}"
+                                           if entry.get("motivo") else note)
                     extra_sends.append(entry)
             ledger = request.ledger
             public = any(e.get("tipo") == egress.PUBLIC_QUERY and not e.get("bloqueado")
@@ -3366,6 +3385,10 @@ class ChatService:
                 # device's model is in the receipt too, with where it ran.
                 meta["receipt"]["role_fallbacks"] = [
                     dict(item) for item in distributed["role_fallbacks"]
+                    if isinstance(item, dict)]
+            if distributed and distributed.get("request_sent_to_circle"):
+                meta["receipt"]["request_sent_to_circle"] = [
+                    dict(item) for item in distributed["request_sent_to_circle"]
                     if isinstance(item, dict)]
             if ctx.get("skill"):
                 # 3.4: which skill's body the model saw, by name and content hash
