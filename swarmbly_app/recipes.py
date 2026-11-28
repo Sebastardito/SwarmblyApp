@@ -738,7 +738,8 @@ def propose_query_details(text: str, glossary: list[tuple[str, str]] | None = No
     # is not in the glossary: it is kept by the merge below, not removed as an
     # unknown capitalised run.  It is not added to ``public`` (the glossary
     # equivalents), so a place cue in the same sentence still wins.
-    targets = [" ".join(target) for target in _public_targets(text or "", public)]
+    targets = [" ".join(target) for target in
+               _public_targets(text or "", public, known_private=merge_private)]
     m = _TOPIC.search(text or "")
     if m:
         # only the topic the user wrote for the public sources: the rest of

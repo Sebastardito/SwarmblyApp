@@ -204,11 +204,11 @@ def propose_query_details(question: str, keywords: str = "",
     # The public entity the user asks about is kept even when the six-word cap
     # would have cut its second word: "Marisma Alta" is one name, not a topic
     # word that can be dropped.
-    targets = _public_targets(question, public_terms)
+    targets = _public_targets(question, public_terms, known_private=private_all)
     rest = _FIRST_PERSON.sub(" ", q)
     rest = _FILLER.sub(" ", rest)
     rest = re.sub(r"[¿?¡!.,;:()\"]", " ", rest)
-    spans = private_spans(question, public_terms=public_terms)
+    spans = private_spans(question, public_terms=public_terms, known_private=private_all)
     # private words, codes, figures and format words go before the cap, so
     # they do not take the place of the topic.  The target's own occurrence is
     # kept even when one of its words is also a private fragment.
@@ -569,6 +569,14 @@ traduce traducir convierte convertir genera generar crea crear abre abrir
 carga cargar ejecuta ejecutar imprime imprimir exporta exportar dibuja dibujar
 grafica graficar dame quiero necesito puedes ten toma considera recuerda
 guardo tengo veo pienso podrias podrías sabes cuentame cuéntame hola buenos buenas
+comparando contrastando buscando consultando revisando verificando explicando
+analizando observando mirando considerando describiendo resumiendo redactando
+escribiendo calculando listando enumerando mostrando localizando identificando
+detectando midiendo pesando contando registrando anotando apuntando marcando
+cargando ejecutando generando creando traduciendo convirtiendo graficando
+comparing contrasting searching consulting reviewing verifying checking
+explaining analyzing analysing observing considering describing summarizing
+summarising listing showing calculating finding looking
 el la los las un una unos unas al del de en y o pero aunque si no lo le les se todo toda
 todos todas este esta estos estas ese esa esos esas aquel aquella aquellos
 aquellas mi mis nuestro nuestra nuestros nuestras tu tus su sus
@@ -642,9 +650,10 @@ def _question_entries(question: str) -> tuple[list[dict[str, Any]], list[list[di
     sentence_first = True
     quoted = False
 
-    def close() -> None:
+    def close(separator: str = "") -> None:
         nonlocal current
         if current:
+            current[-1]["clause_end"] = separator
             clauses.append(current)
             current = []
 
@@ -652,17 +661,17 @@ def _question_entries(question: str) -> tuple[list[dict[str, Any]], list[list[di
         if not token:
             continue
         if token in ".?!…":
-            close()
+            close(token)
             sentence_first = True
             continue
         if token in ",;:()[]{}":
-            close()
+            close(token)
             continue
         if token in "¿¡":
             sentence_first = True
             continue
         if token in "«»\"“”":
-            close()
+            close(token)
             if token in "«“":
                 quoted = True
             elif token == "»":
@@ -745,98 +754,14 @@ def _public_source_years(question: str) -> list[str]:
     return out
 
 
-def _clause_runs(clause: list[dict[str, Any]],
-                 runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The capitalised runs of one clause, in order."""
-    return [run for run in runs if run["clause"] is clause]
+def _private_marks(clauses: list[list[dict[str, Any]]]
+                   ) -> tuple[set[int], list[list[str]]]:
+    """Indexes and phrases a question marks private before the run pass.
 
-
-def _run_at(clause_runs: list[dict[str, Any]], index: int) -> dict[str, Any] | None:
-    return next((run for run in clause_runs if run["start"] <= index < run["end"]), None)
-
-
-def _attached_run(clause: list[dict[str, Any]], marker: int,
-                  clause_runs: list[dict[str, Any]], step: int) -> dict[str, Any] | None:
-    """The run a public marker/source points at, with only light words between.
-
-    Articles, prepositions/connectors and light verbs ("figura en el registro")
-    do not break the attachment.  "registro público de X" (marker before X) and
-    "X en el registro público" (marker after X) are one attachment; "Revisa
-    Peine Doravel y … junto al registro público de X" does not attach Peine
-    Doravel to the register.
+    Place cues, people introduced by a title, possessive groups and figures
+    are the explicit signals; the capitalised-run pass in
+    :func:`_classify_question` adds the runs that are not the public target.
     """
-    index = marker + step
-    while 0 <= index < len(clause) and (
-            _CONNECTOR.match(clause[index]["word"])
-            or _ARTICLE.match(clause[index]["word"])
-            or _VERB.match(clause[index]["word"])):
-        index += step
-    if not 0 <= index < len(clause):
-        return None
-    return _run_at(clause_runs, index)
-
-
-def _public_targets(question: str,
-                    public_terms: list[str] | None = None) -> list[list[str]]:
-    """The one capitalised name each clause asks a public source about.
-
-    In order, the target is (i) the run attached to a public marker or source
-    in the same clause ("registro/inventario/monitoreo/dato/cifra/ficha
-    público(a) de X", "X en el registro público", "fuente pública", "la
-    variedad Lumbre"), or (ii) the first run of a clause headed by a lookup
-    verb ("compara la miel de X con…").  Other capitalised runs are not the
-    entity the user asks about; :func:`_classify_question` leaves them out and
-    reports them.  A private signal still wins there; this function only says
-    what *would* be public.
-    """
-    _entries, clauses = _question_entries(question)
-    runs = _capital_runs(clauses)
-    out: list[list[str]] = []
-    for clause in clauses:
-        clause_runs = _clause_runs(clause, runs)
-        if not clause_runs:
-            continue
-        markers = [index for index, entry in enumerate(clause)
-                   if _is_marker_word(entry) or _PUBLIC_NOUN.match(entry["word"])]
-        attached: list[tuple[int, int, int, dict[str, Any]]] = []
-        for marker in markers:
-            for step in (-1, 1):
-                run = _attached_run(clause, marker, clause_runs, step)
-                if run is None or _marker_run(run):
-                    continue
-                anchor = run["end"] - 1 if step < 0 else run["start"]
-                # "registro público de X" wins over a run before the register
-                # when both touch it: X is the entity the source is about.
-                direction = 0 if step > 0 else 1
-                attached.append((direction, abs(anchor - marker), run["start"], run))
-        if attached:
-            attached.sort(key=lambda item: (item[0], item[1], item[2]))
-            out.append(list(attached[0][3]["words"]))
-            continue
-        headed = False
-        for entry in clause:
-            if _LOOKUP_VERB.match(entry["word"]):
-                headed = True
-                break
-            if entry["fold"] in _SENTENCE_STARTERS or _CONNECTOR.match(entry["word"]) \
-                    or _ARTICLE.match(entry["word"]):
-                continue
-            break
-        if headed:
-            first = next((run for run in clause_runs if not _marker_run(run)), None)
-            if first is not None:
-                out.append(list(first["words"]))
-    return out
-
-
-def _classify_question(question: str,
-                       public_terms: list[str] | None = None
-                       ) -> tuple[set[str], list[list[str]], list[list[str]]]:
-    """(private words, private terms, public target names) of one question."""
-    entries, clauses = _question_entries(question)
-    runs = _capital_runs(clauses)
-    targets = _public_targets(question, public_terms)
-
     private_idx: set[int] = set()
     phrases: list[list[str]] = []
 
@@ -848,7 +773,6 @@ def _classify_question(question: str,
         if clean:
             phrases.append(clean)
 
-    # place cues, people introduced by a title, possessive groups and figures
     for clause in clauses:
         i = 0
         while i < len(clause):
@@ -923,37 +847,262 @@ def _classify_question(question: str,
                     and not _is_public_year(clause, i):
                 mark(word)
             i += 1
+    return private_idx, phrases
+
+
+def _run_private_signal(run: dict[str, Any], clause: list[dict[str, Any]],
+                        private_idx: set[int],
+                        known_private: list[str] | None = None) -> bool:
+    """Whether this run is private, by question signals or a known name."""
+    before = clause[:run["start"]]
+    private_hit = any(clause[k]["index"] in private_idx
+                      for k in range(run["start"], run["end"]))
+    cue_near = any(_PRIVATE_CUE.match(entry["word"]) for entry in
+                   clause[max(0, run["start"] - 2):run["end"] + 2])
+    para_mi = any(
+        entry["fold"] == "mi" and index > 0
+        and _fold(clause[index - 1]["word"]) == "para"
+        for index, entry in enumerate(clause))
+    if private_hit or cue_near or (para_mi and not before):
+        return True
+    name = " ".join(run["words"])
+    return any(_contains_private_phrase(term, name)
+               or _contains_private_phrase(name, term)
+               for term in known_private or [] if term)
+
+
+def _clause_runs(clause: list[dict[str, Any]],
+                 runs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The capitalised runs of one clause, in order."""
+    return [run for run in runs if run["clause"] is clause]
+
+
+def _run_at(clause_runs: list[dict[str, Any]], index: int) -> dict[str, Any] | None:
+    return next((run for run in clause_runs if run["start"] <= index < run["end"]), None)
+
+
+def _attached_run(clause: list[dict[str, Any]], marker: int,
+                  clause_runs: list[dict[str, Any]], step: int) -> dict[str, Any] | None:
+    """The run a public marker/source points at, with only light words between.
+
+    Articles, prepositions/connectors and light verbs ("figura en el registro")
+    do not break the attachment.  "registro público de X" (marker before X) and
+    "X en el registro público" (marker after X) are one attachment; "Revisa
+    Peine Doravel y … junto al registro público de X" does not attach Peine
+    Doravel to the register.
+    """
+    index = marker + step
+    while 0 <= index < len(clause) and (
+            _CONNECTOR.match(clause[index]["word"])
+            or _ARTICLE.match(clause[index]["word"])
+            or _VERB.match(clause[index]["word"])):
+        index += step
+    if not 0 <= index < len(clause):
+        return None
+    return _run_at(clause_runs, index)
+
+
+def _coordinated_runs(clause: list[dict[str, Any]],
+                      clause_runs: list[dict[str, Any]],
+                      primary: dict[str, Any]) -> list[dict[str, Any]]:
+    """A target and the runs coordinated with it by a conjunction.
+
+    "Glaciar Lontua y Cerro Barrancas", "Cerro Barrancas o Pico Azul" and the
+    same list with articles ("… y el Pico Azul") are one set of entities.  The
+    order is the clause's order, each run whole.
+    """
+    chosen = [primary]
+    run = primary
+    while True:
+        index = run["start"] - 1
+        if index < 0 or not _CONJ.match(clause[index]["word"]):
+            break
+        index -= 1
+        while index >= 0 and _ARTICLE.match(clause[index]["word"]):
+            index -= 1
+        previous = _run_at(clause_runs, index)
+        if previous is None or previous["end"] - 1 != index or _marker_run(previous):
+            break
+        chosen.insert(0, previous)
+        run = previous
+    run = chosen[-1]
+    while True:
+        index = run["end"]
+        if index >= len(clause) or not _CONJ.match(clause[index]["word"]):
+            break
+        index += 1
+        while index < len(clause) and _ARTICLE.match(clause[index]["word"]):
+            index += 1
+        following = _run_at(clause_runs, index)
+        if following is None or following["start"] != index or _marker_run(following):
+            break
+        chosen.append(following)
+        run = following
+    return chosen
+
+
+def _marker_indices(clause: list[dict[str, Any]]) -> list[int]:
+    return [index for index, entry in enumerate(clause)
+            if _is_marker_word(entry) or _PUBLIC_NOUN.match(entry["word"])]
+
+
+def _is_starter_verb_run(run: dict[str, Any]) -> bool:
+    """A sentence-opening finite verb is grammar, not a proper name."""
+    return bool(run["sentence_first"] and len(run["words"]) == 1
+                and _VERB.fullmatch(run["words"][0]))
+
+
+def _first_public_run(clause: list[dict[str, Any]],
+                      clause_runs: list[dict[str, Any]],
+                      private_idx: set[int],
+                      known_private: list[str] | None = None) -> dict[str, Any] | None:
+    """The first run of a marker clause that a private signal does not claim."""
+    for run in clause_runs:
+        if _marker_run(run) or _is_starter_verb_run(run) \
+                or _run_private_signal(run, clause, private_idx, known_private):
+            continue
+        return run
+    return None
+
+
+def _targets_for_clauses(clauses: list[list[dict[str, Any]]],
+                         runs: list[dict[str, Any]],
+                         private_idx: set[int],
+                         known_private: list[str] | None = None) -> list[list[str]]:
+    """The public targets of the question, one set per clause in order.
+
+    (i) the run attached to a public marker/source; else (ii) the first run of
+    a clause headed by a lookup verb; else, in a clause that still contains a
+    public marker/source but has no attached run, the first run no private
+    signal claims ("el inventario público dice algo del retroceso de X").
+    Runs coordinated with a target by a conjunction, and a list continued after
+    a comma while the same marker is in force, are targets too.
+    """
+    out: list[list[str]] = []
+    previous_targets: list[dict[str, Any]] = []
+    previous_marker = False
+    previous_end = ""
+    for clause in clauses:
+        clause_runs = _clause_runs(clause, runs)
+        markers = _marker_indices(clause)
+        primary: dict[str, Any] | None = None
+        attached: list[tuple[int, int, int, dict[str, Any]]] = []
+        for marker in markers:
+            for step in (-1, 1):
+                run = _attached_run(clause, marker, clause_runs, step)
+                if run is None or _marker_run(run) \
+                        or _run_private_signal(run, clause, private_idx, known_private):
+                    continue
+                anchor = run["end"] - 1 if step < 0 else run["start"]
+                # "registro público de X" wins over a run before the register
+                # when both touch it: X is the entity the source is about.
+                direction = 0 if step > 0 else 1
+                attached.append((direction, abs(anchor - marker), run["start"], run))
+        if attached:
+            attached.sort(key=lambda item: (item[0], item[1], item[2]))
+            primary = attached[0][3]
+        else:
+            headed = False
+            for entry in clause:
+                if _LOOKUP_VERB.match(entry["word"]):
+                    headed = True
+                    break
+                if entry["fold"] in _SENTENCE_STARTERS \
+                        or _CONNECTOR.match(entry["word"]) \
+                        or _ARTICLE.match(entry["word"]):
+                    continue
+                break
+            if headed:
+                primary = next((run for run in clause_runs
+                                if not _marker_run(run)
+                                and not _run_private_signal(run, clause, private_idx, known_private)),
+                               None)
+            if primary is None and markers:
+                primary = _first_public_run(clause, clause_runs, private_idx, known_private)
+        if primary is not None:
+            coordinated = _coordinated_runs(clause, clause_runs, primary)
+            out.extend(list(run["words"]) for run in coordinated)
+            previous_targets = coordinated
+            previous_marker = bool(markers)
+            previous_end = clause[-1].get("clause_end", "")
+            continue
+        # A comma-separated continuation of the list keeps the marker in force:
+        # "sobre Glaciar Lontua, Cerro Barrancas y Pico Azul".
+        if previous_targets and previous_marker and previous_end == ",":
+            first = None
+            for run in clause_runs:
+                if _marker_run(run):
+                    continue
+                prefix = clause[:run["start"]]
+                if all(_CONJ.match(entry["word"]) or _ARTICLE.match(entry["word"])
+                       for entry in prefix):
+                    first = run
+                    break
+            if first is not None and not _run_private_signal(first, clause, private_idx, known_private):
+                coordinated = _coordinated_runs(clause, clause_runs, first)
+                out.extend(list(run["words"]) for run in coordinated)
+                previous_targets = coordinated
+                previous_marker = True
+                previous_end = clause[-1].get("clause_end", "")
+                continue
+        previous_targets = []
+        previous_marker = bool(markers)
+        previous_end = clause[-1].get("clause_end", "")
+    return out
+
+
+def _public_targets(question: str,
+                    public_terms: list[str] | None = None,
+                    known_private: list[str] | None = None) -> list[list[str]]:
+    """The public targets of the question, in order.
+
+    In order, a clause's target is (i) the run attached to a public marker or
+    source ("registro/inventario/monitoreo/dato/cifra/ficha público(a) de X",
+    "X en el registro público", "fuente pública", "la variedad Lumbre"), or
+    (ii) the first run of a clause headed by a lookup verb ("compara la miel
+    de X con…"), or (iii) the first run no private signal claims when the
+    clause still has a public marker but nothing attached to it.  Coordinated
+    runs are targets too.  A private signal still wins in
+    :func:`_classify_question`; this function says what *would* be public.
+    """
+    _entries, clauses = _question_entries(question)
+    runs = _capital_runs(clauses)
+    private_idx, _phrases = _private_marks(clauses)
+    return _targets_for_clauses(clauses, runs, private_idx, known_private)
+
+
+def _classify_question(question: str,
+                       public_terms: list[str] | None = None,
+                       known_private: list[str] | None = None
+                       ) -> tuple[set[str], list[list[str]], list[list[str]]]:
+    """(private words, private terms, public target names) of one question."""
+    entries, clauses = _question_entries(question)
+    runs = _capital_runs(clauses)
+    private_idx, phrases = _private_marks(clauses)
+    targets = _targets_for_clauses(clauses, runs, private_idx, known_private)
 
     target_run_keys = {tuple(_fold(w) for w in target) for target in targets}
+    latin_names = _binomial_names(question, include_genera=False)
     for run in runs:
         folded = tuple(_fold(w) for w in run["words"])
         clause = run["clause"]
-        before, after = clause[:run["start"]], clause[run["end"]:]
-        private_hit = any(clause[k]["index"] in private_idx
-                          for k in range(run["start"], run["end"]))
-        cue_near = any(_PRIVATE_CUE.match(e["word"]) for e in
-                       clause[max(0, run["start"] - 2):run["end"] + 2])
-        para_mi = any(
-            e["fold"] == "mi" and k > 0 and _fold(clause[k - 1]["word"]) == "para"
-            for k, e in enumerate(clause))
         is_target = folded in target_run_keys
         # Only a binomial or a family is treated as a scientific name here;
         # a single capitalised word that merely looks like a genus
         # ("Tiburcia") must not become public by itself.
-        latin = _is_latin_run(run, _binomial_names(question, include_genera=False))
-        if _marker_run(run):
+        latin = _is_latin_run(run, latin_names)
+        if _marker_run(run) or _is_starter_verb_run(run):
             continue
-        if private_hit or (cue_near and not _marker_run(run)) or (
-                para_mi and not before):
-            private = True
-        elif run["quoted"] and not is_target:
-            private = True
-        elif is_target or latin:
-            private = False
-        else:
-            private = True
+        private = _run_private_signal(run, clause, private_idx, known_private)
+        if not private:
+            if run["quoted"] and not is_target:
+                private = True
+            elif is_target or latin:
+                private = False
+            else:
+                private = True
         if private:
-            phrase(run["words"])
+            phrases.append(list(run["words"]))
             for k in range(run["start"], run["end"]):
                 word = clause[k]["word"]
                 if not _ARTICLE.match(word) and not _STOP_SCOPE.match(word):
@@ -1052,6 +1201,9 @@ def private_names_from_documents(passages: list[str] | None) -> list[str]:
                     words = words[1:]
                 if not words or _marker_run({"words": words}):
                     continue
+                if len(words) == 1 and len(_fold(words[0])) < 2:
+                    # A unit or stray initial ("°C") is not a name.
+                    continue
                 name = " ".join(words)
                 if name not in out:
                     out.append(name)
@@ -1083,7 +1235,8 @@ def _binomial_names(text: str, *, include_genera: bool = True) -> list[str]:
     return list(dict.fromkeys(names))
 
 
-def _private_details(question: str, public_terms: list[str] | None = None
+def _private_details(question: str, public_terms: list[str] | None = None,
+                     known_private: list[str] | None = None
                      ) -> tuple[set[str], list[list[str]]]:
     """The question's private words and the terms they belong to.
 
@@ -1093,11 +1246,12 @@ def _private_details(question: str, public_terms: list[str] | None = None
     cues, figures, and every capitalised run that is not the public entity the
     user asks about.  ``public_terms`` are known public names.
     """
-    out, phrases, _targets = _classify_question(question, public_terms)
+    out, phrases, _targets = _classify_question(question, public_terms, known_private)
     return out, phrases
 
 
-def private_spans(question: str, public_terms: list[str] | None = None) -> set[str]:
+def private_spans(question: str, public_terms: list[str] | None = None,
+                  known_private: list[str] | None = None) -> set[str]:
     """Words of the question that are about the user's own material: a place of
     theirs and its name ("la Parcela Norte", "lote AB7", "Huerto Los Aromos"),
     what follows a possessive up to the next connector ("mis conteos" → conteos),
@@ -1106,7 +1260,8 @@ def private_spans(question: str, public_terms: list[str] | None = None) -> set[s
     A capitalised private name is taken with its whole run, including the first
     word of a sentence ("Rincón Alto y …"), so a later fragment cannot outlive
     the guard.  ``public_terms`` are known public names, never removed."""
-    return _private_details(question, public_terms=public_terms)[0]
+    return _private_details(question, public_terms=public_terms,
+                            known_private=known_private)[0]
 
 
 def _extra_before_explicit(words: list[str],
@@ -1124,6 +1279,23 @@ def _extra_before_explicit(words: list[str],
     return []
 
 
+def _term_is_reportable(words: list[str]) -> bool:
+    """A removed term worth naming: not a starter and not only common words."""
+    for word in words:
+        folded = _fold(word)
+        if folded in _SENTENCE_STARTERS:
+            continue
+        if _ARTICLE.fullmatch(word) or _STOP_SCOPE.fullmatch(word):
+            continue
+        if _FILLER.fullmatch(word) or _INSTRUCTION.match(word) \
+                or _QUERY_STOP.match(word) or _VERB.fullmatch(word):
+            continue
+        if is_distinctive(word) or any(c.isdigit() for c in word) \
+                or (word.isupper() and len(word) >= 2):
+            return True
+    return False
+
+
 def private_terms(question: str, private: list[str] | None = None,
                   public_terms: list[str] | None = None) -> list[str]:
     """The private *terms* of a question: its capitalised private runs (with
@@ -1134,13 +1306,16 @@ def private_terms(question: str, private: list[str] | None = None,
     lower-case group is not listed.  A term the caller marks private wins over
     a public glossary equivalent of the same words.
     """
-    _words, phrases = _private_details(question, public_terms=public_terms)
     explicit = [str(term).strip() for term in private or [] if str(term).strip()]
+    _words, phrases = _private_details(question, public_terms=public_terms,
+                                       known_private=explicit)
     explicit_folded = [[_fold(w) for w in _term_words(term)] for term in explicit]
     out: list[str] = []
     for words in phrases:
         if not any(word[:1].isupper() or any(c.isdigit() for c in word)
                    for word in words):
+            continue
+        if not _term_is_reportable(words):
             continue
         if _extra_before_explicit(words, explicit_folded):
             # The explicit term below is the exact private term; the leading
@@ -1229,7 +1404,8 @@ def strip_private_details(query: str, question: str = "",
     leave as part of a multi-word private term ("Rincón Norte").  The rule is
     documented at ``_PRIVATE_COMMON`` and ``is_distinctive``.
     """
-    spans, question_phrases = _private_details(question, public_terms=public_terms)
+    spans, question_phrases, classified_targets = _classify_question(
+        question, public_terms, known_private=private)
     explicit_terms = [str(t).strip() for t in private or [] if str(t).strip()]
     explicit_folded = [[_fold(w) for w in _term_words(term)] for term in explicit_terms]
     # Point 5: a private word that is also part of the public target stays
@@ -1238,7 +1414,7 @@ def strip_private_details(query: str, question: str = "",
     # protected: a private signal wins over the public shape.
     private_keys = {tuple(_fold(w) for w in words) for words in question_phrases}
     target_phrases: list[list[str]] = []
-    for target in _public_targets(question, public_terms):
+    for target in classified_targets:
         key = tuple(_fold(w) for w in target)
         if not target or key in private_keys:
             continue
