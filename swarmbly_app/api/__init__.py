@@ -1595,12 +1595,61 @@ def create_app(state: AppState, guard: ApiGuard | None = None) -> FastAPI:
         The pin is mandatory with an address; ``{"relay": null}`` removes it.
         The change is a new signed manifest version and is published to the
         relay's manifest spool.
+
+        A `relay://host:port#sha256=<pin>&code=<code>` link may be pasted
+        instead of the fields. The one-time code is kept on this computer and
+        sent with the first signed push; it never enters the manifest.
         """
+        from ..p2p.circles import parse_relay_link
+
         payload = body or {}
-        relay = payload.get("relay", payload)
-        if relay in ({}, "", None):
-            relay = None
-        return _circle_call(state.circles.set_relay, circle_id, relay)
+        link = str(payload.get("link") or "").strip()
+        code = str(payload.get("enrolment_code")
+                   or payload.get("code") or "").strip()
+        if link:
+            parsed = _circle_call(parse_relay_link, link)
+            relay = parsed["relay"]
+            code = code or parsed["enrolment_code"]
+        else:
+            relay = payload.get("relay", payload)
+            if relay in ({}, "", None):
+                relay = None
+        return _circle_call(state.circles.set_relay, circle_id, relay,
+                            enrolment_code=code or None)
+
+    @app.post("/api/circles/{circle_id}/relay/test")
+    def circles_relay_test(circle_id: str, body: dict | None = None) -> dict:
+        """Owner: validate and test a relay before saving it.
+
+        Returns the TLS-pin result and whether the signed registration was
+        accepted. ``unknown_circle`` means the relay is reachable and pinned
+        but still needs the first signed manifest (the enrolment code, if
+        any, travels with that push).
+        """
+        from ..p2p.circles import parse_relay_link
+
+        payload = body or {}
+        link = str(payload.get("link") or "").strip()
+        code = str(payload.get("enrolment_code")
+                   or payload.get("code") or "").strip()
+        if link:
+            parsed = _circle_call(parse_relay_link, link)
+            relay = parsed["relay"]
+            code = code or parsed["enrolment_code"]
+        else:
+            relay = payload.get("relay", payload)
+        return _circle_call(state.circles.test_relay, circle_id, relay,
+                            enrolment_code=code or None)
+
+    @app.get("/api/circles/connectivity")
+    def circles_connectivity() -> dict:
+        """Per-member reachability and the plain-language reason (metadata)."""
+        return state.circles.connectivity_payload()
+
+    @app.post("/api/circles/{circle_id}/probe")
+    def circles_probe(circle_id: str) -> dict:
+        """Member: a content-free test message to the circle owner."""
+        return _circle_call(state.circles.probe, circle_id)
 
     @app.post("/api/circles/{circle_id}/renew")
     def circles_renew(circle_id: str) -> dict:
