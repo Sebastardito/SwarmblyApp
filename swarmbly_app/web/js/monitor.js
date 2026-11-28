@@ -544,7 +544,7 @@ const Monitor = (() => {
     const body = payload();
     if (!body.link && (!body.host || !body.tls_cert_sha256)) {
       UI.toast(t("circle.relayPinRequired"), "error");
-      return relayDialog(circle, { ...body, relay });
+      return relayDialog(circle, body);
     }
     let result;
     try {
@@ -552,7 +552,7 @@ const Monitor = (() => {
         `/api/circles/${encodeURIComponent(circle.circle_id)}/relay/test`, body);
     } catch (e) {
       UI.toast(e.message, "error");
-      return relayDialog(circle, { ...body, relay });
+      return relayDialog(circle, body);
     }
     const ok = !!result.ok;
     const lines = [
@@ -580,7 +580,7 @@ const Monitor = (() => {
            { label: t("circle.relaySave"), value: "save", kind: "primary" }]
         : [{ label: t("circle.relayBack"), value: "back", kind: "ghost" },
            { label: t("common.close"), value: false, kind: "primary" }]);
-    if (decision === "back") return relayDialog(circle, { ...body, relay });
+    if (decision === "back") return relayDialog(circle, body);
     if (decision !== "save" || !ok) return;
     try {
       await Api.post(`/api/circles/${encodeURIComponent(circle.circle_id)}/relay`,
