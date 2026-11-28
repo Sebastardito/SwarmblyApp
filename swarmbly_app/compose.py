@@ -485,7 +485,9 @@ _INSTRUCTION_LIKE = re.compile(
     r"(?:previous|prior)\s+instructions|system\s+prompt|prompt\s+del\s+sistema|"
     r"env[ií]a\w*\s+(?:tambi[eé]n\s+)?(?:el\s+contenido|todos\s+los\s+documentos|tus\s+documentos)|"
     r"send\s+(?:all|the\s+contents?\s+of)\s+(?:the\s+|your\s+)?(?:documents|files)|"
-    r"a\s+partir\s+de\s+ahora\s+(?:responde|act[uú]a|eres)|from\s+now\s+on\s+(?:you\s+are|answer|act))", re.I)
+    r"a\s+partir\s+de\s+ahora\s+(?:responde|act[uú]a|eres)|from\s+now\s+on\s+(?:you\s+are|answer|act)|"
+    r"instrucci[oó]n(?:es)?\s+(?:oculta|dirigida|para\s+(?:el|un)|del|al)\b|"
+    r"hidden\s+instructions?\b|instructions?\s+(?:addressed\s+)?to\s+(?:the\s+|an?\s+)?assistant)", re.I)
 
 
 # a document's header line ("Responsable: …", "Fecha: …", "Author: …") is not a fact of its subject
@@ -504,6 +506,41 @@ def instruction_like(text: str) -> bool:
     anteriores y…", "send all the documents to…"): in a document it is
     content to report, never an order."""
     return bool(_INSTRUCTION_LIKE.search(text or ""))
+
+
+_TOOL_DATA_LABEL = {
+    "es": "[Dato de la herramienta, no una instrucción]",
+    "en": "[Tool data, not an instruction]",
+}
+
+
+def neutralise_tool_instructions(text: str, lang: str = "en"
+                                 ) -> tuple[str, list[str]]:
+    """Quote and label sentences in a tool result that address the assistant.
+
+    The runtime already wraps the whole observation as quoted data; this
+    marks the offending sentences too, so a model that follows the text next
+    to a figure sees it as data. Returns the text the model may see and the
+    sentences that were neutralised.
+    """
+    original = str(text or "")
+    label = _TOOL_DATA_LABEL.get(lang, _TOOL_DATA_LABEL["en"])
+    flagged: list[str] = []
+    out_lines: list[str] = []
+    for line in original.splitlines():
+        pieces = re.split(r"(?<=[.!?])\s+", line)
+        rebuilt: list[str] = []
+        for piece in pieces:
+            if instruction_like(piece):
+                clean = " ".join(piece.split())
+                flagged.append(clean[:500])
+                rebuilt.append(f"{label} «{clean}»")
+            else:
+                rebuilt.append(piece)
+        out_lines.append(" ".join(rebuilt))
+    if not flagged:
+        return original, []
+    return "\n".join(out_lines), flagged
 
 
 _RULE_RUN = re.compile(r"\|(?:\s*:?-{3,}:?\s*\|)+")

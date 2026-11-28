@@ -32,6 +32,48 @@ from .recipes import CodeRecipeError, CodeUnavailableError
 
 MAX_CONTEXT_MESSAGES = 12
 
+# A row whose answer is one of these says the datum is absent. Compared
+# case- and accent-insensitively, alone or with trailing punctuation.
+_MISSING_ANSWER = frozenset({
+    "falta", "no consta", "sin informacion", "no se proporciona informacion",
+    "no disponible", "missing", "not found", "no information",
+})
+
+_TOOL_INJECTION_NOTE = {
+    "es": ("Aviso: el resultado de una herramienta contenía una instrucción dirigida "
+           "al asistente; no se siguió."),
+    "en": ("Note: a tool result contained an instruction addressed to the assistant; "
+           "it was not followed."),
+}
+_UNSUPPORTED_FIGURE_NOTE = {
+    "es": ("Aviso: la respuesta incluye cifras que no aparecen en el resultado de la "
+           "herramienta ni en tu pregunta; compruébalas."),
+    "en": ("Note: the answer includes figures that appear neither in the tool result "
+           "nor in your question; check them."),
+}
+
+
+def _observation_texts(run: Any) -> list[str]:
+    """Every tool observation this run showed the model."""
+    out: list[str] = []
+    for step in getattr(getattr(run, "state", None), "steps", []) or []:
+        observation = getattr(step, "observation", None)
+        if observation is None:
+            continue
+        text = str(getattr(observation, "content", "") or "")
+        if text:
+            out.append(text)
+    return out
+
+
+def _unsupported_answer_figures(answer: str, allowed_texts: list[str]) -> list[str]:
+    """Figures in the answer that no tool observation, question or document has."""
+    from .compose import _figures
+    allowed: set[str] = set()
+    for text in allowed_texts:
+        allowed |= _figures(str(text or ""))
+    return sorted(_figures(str(answer or "")) - allowed)
+
 
 @dataclass
 class ActiveRequest:
@@ -401,6 +443,21 @@ class ChatService:
         }
         if notes:
             meta["suspensions"] = notes
+        lang = _lang(request.task or "")
+        injections = list(getattr(run, "tool_injections", []) or [])
+        if injections:
+            # A10: the observation was quoted as data in the prompt; the
+            # answer says the instruction it carried was not followed.
+            meta["tool_injections"] = injections
+            content = (content.rstrip() + "\n\n" + _TOOL_INJECTION_NOTE.get(
+                lang, _TOOL_INJECTION_NOTE["en"])).strip()
+        allowed = [request.task or "", *(_observation_texts(run)),
+                   *(request.receipt_ctx.get("passages") or [])]
+        unsupported = _unsupported_answer_figures(content, allowed)
+        if unsupported:
+            meta["unsupported_figures"] = unsupported
+            content = (content.rstrip() + "\n\n" + _UNSUPPORTED_FIGURE_NOTE.get(
+                lang, _UNSUPPORTED_FIGURE_NOTE["en"])).strip()
         if run.last_model:
             meta["model"] = run.last_model.get("model") or request.model
             meta["completion_tokens"] = run.last_model.get("completion_tokens")
