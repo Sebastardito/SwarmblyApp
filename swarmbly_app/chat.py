@@ -125,6 +125,41 @@ _ABOUT_ME = re.compile(
     r"viv[oí]|fui|he|hab[ií]a|i|i'm|i've|am|have|my|mine)\b", re.I)
 
 
+def _xlsx_preview_text(path: Path, max_rows: int = 10) -> str:
+    """Header + up to ``max_rows`` rows of the first sheet, as text."""
+    try:
+        from openpyxl import load_workbook
+        workbook = load_workbook(path, read_only=True, data_only=True)
+        try:
+            sheet = workbook.worksheets[0]
+            rows: list[str] = []
+            for values in sheet.iter_rows(values_only=True):
+                cells = ["" if value is None else str(value) for value in values]
+                if any(cell.strip() for cell in cells):
+                    rows.append(" | ".join(cells))
+                if len(rows) >= max_rows + 1:
+                    break
+            if rows:
+                return "\n".join(rows)
+        finally:
+            workbook.close()
+    except Exception:
+        pass
+    try:
+        from . import recipes
+        tables = recipes.sample_xlsx_tables(path, max_rows=max_rows,
+                                            max_tables=1)
+        if tables:
+            table = tables[0]
+            rows = [" | ".join(str(cell) for cell in table.get("headers") or [])]
+            rows += [" | ".join(str(cell) for cell in row)
+                     for row in (table.get("rows") or [])[:max_rows]]
+            return "\n".join(rows)
+    except Exception:
+        pass
+    return "(no se pudo leer la primera hoja del .xlsx)"
+
+
 class ChatService:
     def __init__(self, db: Database, bus: EventBus,
                  registry: BackendRegistry, config_getter: Callable[[], dict[str, Any]],
@@ -2463,19 +2498,23 @@ class ChatService:
         return text[:limit] + "\n" + marker
 
     def _code_previews(self, run_id: str, files: list[dict[str, Any]]) -> list[tuple[str, str]]:
-        """Short previews of text files the script wrote (never a binary)."""
+        """Short previews of the files the script wrote."""
         suffix_ok = {".csv", ".tsv", ".json", ".txt", ".md", ".log", ".yaml", ".yml",
                      ".xml", ".html"}
         out: list[tuple[str, str]] = []
         for item in files[:3]:
             name = str(item.get("name") or "")
-            if Path(name).suffix.lower() not in suffix_ok:
+            suffix = Path(name).suffix.lower()
+            if suffix not in suffix_ok and suffix not in (".xlsx", ".xlsm"):
                 continue
             try:
                 path = self.code_output_path(run_id, name)
                 if path.stat().st_size > 20_000:
                     continue
-                text = path.read_text(encoding="utf-8", errors="replace")
+                if suffix in (".xlsx", ".xlsm"):
+                    text = _xlsx_preview_text(path)
+                else:
+                    text = path.read_text(encoding="utf-8", errors="replace")
             except Exception:
                 continue
             if text.strip():
@@ -2513,10 +2552,12 @@ class ChatService:
         else:
             lines.append(f"**{'Calculado por el script' if es else 'Computed by the script'}** "
                          f"({'no por el modelo' if es else 'not by the model'}).")
-            last = next((line.strip() for line in reversed(stdout.splitlines())
-                         if line.strip()), "")
-            if last:
-                lines.append(self._code_clip(last, 700, lang))
+            result_lines = [line.strip() for line in stdout.splitlines() if line.strip()]
+            if result_lines:
+                for line in result_lines[:12]:
+                    lines.append(self._code_clip(line, 700, lang))
+                if len(result_lines) > 12:
+                    lines.append("…")
             elif previews:
                 first_name, first_text = previews[0]
                 head = [line for line in first_text.splitlines() if line.strip()][:8]
