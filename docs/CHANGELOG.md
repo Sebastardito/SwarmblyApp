@@ -103,6 +103,16 @@ version is not bumped yet.
   its items. Rows that repeat an earlier row's name are removed, with a note
   saying how many distinct rows remain of those asked for.
 
+**Brand.**
+
+- The project art's striped S and the SwarmblyAI wordmarks (and SwarmblyApp,
+  SwarmblyLCE, SwarmblyCore) replace the hive-cell mark: the sidebar shows the
+  S and SwarmblyApp, the first-run and join guides show SwarmblyAI over the
+  art, and the favicon is the S. The theme moves to the art's night blue, with
+  violet and orange for the network; each image has a light-theme variant.
+  The SVGs are plain paths made by `scripts/brand/make_brand.py`
+  (`docs/brand/README.md`).
+
 **Tests and compatibility.**
 
 - New coverage for relay-link parsing, owner-local code storage (never signed,
