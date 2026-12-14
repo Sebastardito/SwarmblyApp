@@ -46,6 +46,8 @@ DEFAULTS: dict[str, Any] = {
         "context_min": 8192,          # Ollama num_ctx: never below this (Ollama's own default is 4096)
         "context_max": 32768,         # ... and never above (memory grows with it)
         "think_budget": 6144,         # tokens a reasoning model may think before its answer
+        "think_fallback": True,       # T15.2: budget spent with no answer → once more without reasoning
+        "think_skip_simple": True,    # T15.2: no reasoning for batches and one short sentence (Reasoning switch unset)
         "embedder": "hash",           # hash (lexical) | server (Ollama /embeddings)
         "embed_model": "nomic-embed-text",
         "max_tokens_per_fragment": 400,
