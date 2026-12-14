@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+**Your documents and general knowledge (T15.2, from the golden set).** Three
+switches under `grounding`, each on by default; off gives back 0.9.0b1:
+
+- `grounding.general_knowledge`: when the passages lack what is asked and it is
+  well-established general knowledge (the family of an animal, whether an
+  insect glows, a capital), the answer says so in one sentence and then gives
+  it, starting «Fuera de tus fuentes:» / "Outside your sources:", with no
+  label. What could only come from your own documents (your acronyms, figures
+  from your data, names from your work, references, table rows) still stays
+  out. Before, the answer stopped at «las fuentes no mencionan que brillen».
+- `grounding.general_batches`: an enumerated batch of general items (three
+  numbered items or more) that says nothing about documents, notes, papers,
+  the glossary or you is answered without document passages. Before, every
+  item said «las fuentes no dicen su clasificación». The glossary still
+  reaches the model.
+- `grounding.absence_labels`: a document label is removed from a clause that
+  says the documents do not contain something («[D1 p22] Mimus …: no se
+  menciona su categoría»); a label on a fact in the same sentence is kept.
+  The answer's metadata counts them (`absence_labels_removed`).
+
 ## 0.9.0b1 — beta over the internet (unreleased)
 
 Joining and running a circle over the internet, for beta volunteers. The
