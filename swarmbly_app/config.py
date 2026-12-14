@@ -242,6 +242,18 @@ DEFAULTS: dict[str, Any] = {
         # Hybrid retrieval: BM25 fused with vectors from model.embed_model
         # (local Ollama); falls back to BM25 alone if the model is missing.
         "dense_retrieval": True,
+        # T15.2 (golden set, 14 Dec 2026), each off = 0.9.0b1:
+        # a place the question names in Spanish matches passages that name it
+        # in English ("Norteamérica" / "North America") in the topic filter
+        "place_aliases": True,
+        # the other-language step brings no new document when the question's
+        # own search already found paragraphs in that language
+        "other_language_strict": True,
+        # a folder listed twice (personal sources and an extra folder) is read once
+        "dedupe_roots": True,
+        # passages of a document that ranked far below the best one (it only
+        # filled the slots another file could not take) are left out
+        "document_focus": True,
     },
     # T15.2 (golden set, December 2026): the user's documents and general
     # knowledge. Each switch off gives back 0.9.0b1.

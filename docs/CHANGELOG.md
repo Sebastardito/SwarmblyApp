@@ -40,6 +40,33 @@ categories, the class of ten animals).
 - Both are in Settings → Models (advanced). Turning both off reproduces
   0.9.0b1.
 
+## Unreleased — T15.2, measured on the golden set
+
+**Retrieval of your own documents (F3).** From the baseline of 14 December
+2026 (App 0.9.0b1). Each change has a setting; all four off is 0.9.0b1.
+
+- `lce.place_aliases` (on): a place the question names matches passages that
+  name it in the other language («Norteamérica» / "North America", «Estados
+  Unidos» / "United States"). The topic filter kept a passage only if it
+  named the place as the question wrote it, so a Spanish question about
+  North American crickets kept no paragraph of the English paper when the
+  model's keywords said "North American" (G04, qwen3.5:9b: no document, an
+  answer from general knowledge).
+- `lce.document_focus` (on): passages of a document whose best passage
+  scores below half of the best one are left out (the user's notes and
+  glossary stay). One file may fill only part of the slots and the rest
+  went to the next document however low it ranked: «el rascón» got the rail
+  paper and three paragraphs of a mockingbird paper of the same islands, and
+  the model gave the mockingbirds' colonisation dates for the rail (G06).
+- `lce.other_language_strict` (on): when the question's own search already
+  found paragraphs in the other language, the other-language step adds more
+  of those documents only and brings in no new one (it kept the first two
+  foreign paragraphs with no keyword in common, which put the mockingbird
+  paper back).
+- `lce.dedupe_roots` (on): a folder listed both as the personal sources and
+  as an extra folder is read once; every passage was a candidate twice and a
+  short note went into the prompt twice (G08).
+
 ## 0.9.0b1 — beta over the internet (unreleased)
 
 Joining and running a circle over the internet, for beta volunteers. The
