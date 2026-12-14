@@ -1,5 +1,28 @@
 # Changelog
 
+## Unreleased
+
+**Answers built from an approved search (T15.2, golden set of 14 December 2026).**
+With qwen2.5:7b, nine to twelve results in the prompt gave answers without a
+single [W…] label that ended by recommending an online search, and a table of
+«critically endangered» species mixed in species GBIF lists as EN, VU or LC.
+Each remedy has its own setting, on by default; all off is 0.9.0b1.
+
+- `web.cite_retry`: an answer that used search results and carries no [W…]
+  label is written once more with the citation rule next to the question; the
+  new text is kept only if it has labels and stays in the conversation's language.
+- `web.cite_by_code`: if it still has none, a prose sentence or table row gets
+  the label of the one result it clearly shares words or a scientific name with;
+  ties and vague sentences get nothing, and no label outside the search is used.
+- `web.no_search_advice`: the results block asks not to end with «search
+  online / official sources», and such sentences are removed from the answer
+  when they carry no [W…] label.
+- `web.category_rows` (`drop` | `mark` | `off`): when the question asks for
+  critically endangered species and the species check finds a row's species in
+  another IUCN category, the row is dropped (marked instead if the table would
+  be left empty) and one line says which and why.
+- Metadata: `web_citations`, `search_advice_removed`, `category_rows`.
+
 ## 0.9.0b1 — beta over the internet (unreleased)
 
 Joining and running a circle over the internet, for beta volunteers. The

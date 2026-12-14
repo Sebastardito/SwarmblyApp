@@ -302,6 +302,11 @@ DEFAULTS: dict[str, Any] = {
         "europepmc": True,            # life-science papers; open-access ones in full
         "species_check": True,        # scientific names of an answer checked in GBIF
         "species_query": True,        # "10 CR amphibians of the Andes": the list from GBIF
+        # T15.2 (golden set, 14 Dec 2026): answers built from an approved search
+        "cite_retry": True,           # no [W…] label: regenerate once with the rule next to the question
+        "cite_by_code": True,         # still none: label sentences that clearly rest on one result
+        "no_search_advice": True,     # no «busca en línea / fuentes oficiales» after the search
+        "category_rows": "drop",      # table rows whose GBIF IUCN category is not the one asked: drop | mark | off
         # JavaScript engine for pages that are empty without one: "auto"
         # (Obscura if installed, else this computer's Chrome), "obscura",
         # "chrome" or "off".
@@ -492,6 +497,7 @@ _ENUMS = {
     "evidence.local_lang": {"es", "en", "pt", "fr"},
     "evidence.searxng_managed": {"", "docker", "native"},
     "web.read_pages": {"trusted", "all", "none"},
+    "web.category_rows": {"drop", "mark", "off"},
     "web.js_engine": {"auto", "obscura", "chrome", "off"},
     "results.export_format": {"markdown", "json", "html"},
     "results.report_detail": {"minimal", "standard", "full"},

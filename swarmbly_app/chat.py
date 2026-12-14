@@ -1313,17 +1313,22 @@ class ChatService:
                 newer = entity_mismatch(user_text, [*sources, *public_hits], web_public)
                 if newer is not None:
                     entity_mis = newer
+                web_block = label_foreign_entities(
+                    web_search.results_block(web_found, lang_now), entity_mis)
+                if (cfg.get("web") or {}).get("no_search_advice", True) and web_found.get("results"):
+                    # T15.2 (golden set G14/G15): «te recomiendo buscar en línea»
+                    # right after the search the user approved
+                    from .web_cite import NO_ADVICE_RULE
+                    web_block += "\n" + NO_ADVICE_RULE.get(lang_now, NO_ADVICE_RULE["en"])
                 if sources and (cfg.get("compose") or {}).get("web_after_sources"):
                     # recipe 3 (3.3): after the user's documents, next to the
                     # question. Before them, the 7B gave the public figure as
                     # the user's notes' (45 adults "según mis notas") in 6 of 6
                     # answers; after them, the notes' 60 and the sheet's 45, each
                     # with its year, in 3 of 3 (replayed prompt, open battery CO-06)
-                    late_blocks.append(label_foreign_entities(
-                        web_search.results_block(web_found, lang_now), entity_mis))
+                    late_blocks.append(web_block)
                 else:
-                    blocks.append(label_foreign_entities(
-                        web_search.results_block(web_found, lang_now), entity_mis))
+                    blocks.append(web_block)
             elif want_public or _ASKS_REFERENCES.search(user_text):
                 # placed after the sources, next to the question: before a long
                 # sources block it was forgotten and an answer said it had
@@ -1716,6 +1721,64 @@ class ChatService:
                         result.text = retry_text
                     except Exception:
                         pass
+            web_cfg_now = cfg.get("web") or {}
+            used_hits = [h for h in (web_found or {}).get("results") or [] if h.get("used", True)]
+            if used_hits and answer_text.strip():
+                from . import web_cite
+                if not web_cite.has_web_labels(answer_text) and (
+                        web_cfg_now.get("cite_retry", True) or web_cfg_now.get("cite_by_code", True)):
+                    # T15.2 (golden set G14/G15, qwen2.5:7b): 9–12 results in the
+                    # prompt and not one [W…] in the answer. Once more with the
+                    # rule next to the question; then labels by code where a
+                    # sentence clearly rests on one result; never an invented one.
+                    cite_meta: dict[str, Any] = {"labels_before": 0}
+                    if web_cfg_now.get("cite_retry", True):
+                        retry_text = ""
+                        try:
+                            with egress.purpose(answer_kind):
+                                retry = answering.stream_chat(
+                                    [*context[:-1],
+                                     {"role": "system",
+                                      "content": web_cite.CITE_RULE.get(lang_now, web_cite.CITE_RULE["en"])},
+                                     context[-1]],
+                                    model=answer_model, max_tokens=budget,
+                                    temperature=float(self.config()["model"].get("temperature", 0.2)),
+                                    on_delta=None, interrupt=request.stop_event.is_set)
+                            retry_text = getattr(retry, "text", "") or ""
+                        except Interrupted:
+                            raise
+                        except Exception as exc:
+                            cite_meta["retry_error"] = type(exc).__name__
+                        from .lang import language_if_sure
+                        kept = (web_cite.has_web_labels(retry_text)
+                                and not (lang_now == "es" and language_if_sure(retry_text) == "en"
+                                         and not _ASKS_ENGLISH.search(user_text)))
+                        cite_meta.update(retried=True, kept=kept)
+                        if kept:
+                            answer_text = retry_text
+                            try:
+                                result.text = retry_text
+                            except Exception:
+                                pass
+                    if not web_cite.has_web_labels(answer_text) and web_cfg_now.get("cite_by_code", True):
+                        labelled, added = web_cite.attach_labels(answer_text, used_hits)
+                        cite_meta["by_code"] = len(added)
+                        if added:
+                            answer_text = labelled
+                            try:
+                                result.text = labelled
+                            except Exception:
+                                pass
+                    extra["web_citations"] = cite_meta
+                if web_cfg_now.get("no_search_advice", True):
+                    trimmed, removed = web_cite.drop_search_advice(answer_text)
+                    if removed and trimmed.strip():
+                        answer_text = trimmed
+                        try:
+                            result.text = trimmed
+                        except Exception:
+                            pass
+                        extra["search_advice_removed"] = removed
             # a correction made in this very message applies to this answer too
             # ("Gracias por la corrección" and then "hibridización" three times)
             avoid_now = {**avoid, **{w: r for w, r in memory_capture.clear_corrections(user_text)}}
@@ -1935,7 +1998,6 @@ class ChatService:
                 extra["repeated_rows"] = repeated
             extra["citations"] = _check_citations(answer_text, sources, history, web_found)
             if web_found is not None and answer_text:
-                web_cfg_now = cfg.get("web") or {}
                 if web_cfg_now.get("species_check", True):
                     from . import species_check
                     try:
@@ -1945,6 +2007,21 @@ class ChatService:
                             extra["species_check"] = checked
                     except Exception as exc:
                         extra["species_check_error"] = type(exc).__name__
+                    mode = str(web_cfg_now.get("category_rows", "drop") or "off")
+                    if extra.get("species_check") and mode != "off":
+                        # T15.2 (golden set G14): a table of «peligro crítico»
+                        # species with rows GBIF places in EN, VU or LC
+                        from . import web_cite
+                        fixed, info = web_cite.category_rows(
+                            answer_text, user_text, extra["species_check"], lang_now, mode)
+                        if info:
+                            answer_text = fixed
+                            try:
+                                result.text = fixed
+                            except Exception:
+                                pass
+                            extra["category_rows"] = info
+                            extra["citations"] = _check_citations(answer_text, sources, history, web_found)
                 from . import web_reader
                 read_before = [str(h.get("read_url") or h.get("url") or "")
                                for h in web_found.get("results") or [] if h.get("passages")]
