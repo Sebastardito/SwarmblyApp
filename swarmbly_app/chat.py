@@ -1130,9 +1130,19 @@ class ChatService:
                     sources = self.retriever(user_text, extra_terms, request.project_id) or []
                 except Exception:
                     sources = []
+                lce_cfg = cfg.get("lce") or {}
+                if lce_cfg.get("document_focus", True) and len(sources) > 1:
+                    from .compose import is_composition as _composing
+                    if not _composing(user_text) \
+                            and not self._named_documents(user_text, request.project_id):
+                        focused = _focus_documents(sources)
+                        if len(focused) < len(sources):
+                            request.receipt_ctx["sources_out_of_focus"] = len(sources) - len(focused)
+                        sources = focused
                 if expansion and expansion.keywords:
                     sources += _other_language(self.retriever, expansion.keywords, user_text,
-                                               request.project_id, sources)
+                                               request.project_id, sources,
+                                               strict=bool(lce_cfg.get("other_language_strict", True)))
                 lce_step.done(passages=len(sources))
                 from .compose import is_composition, related, relevant_sources
                 named_docs = self._named_documents(user_text, request.project_id)
@@ -1151,7 +1161,8 @@ class ChatService:
                         kept = sources
                     else:
                         from .web_search import passages_for_place
-                        kept = passages_for_place(user_text, relevant_sources(asked, sources))
+                        kept = passages_for_place(user_text, relevant_sources(
+                            asked, sources, place_aliases=bool(lce_cfg.get("place_aliases", True))))
                     if len(kept) < len(sources):
                         request.receipt_ctx["sources_unrelated"] = len(sources) - len(kept)
                     sources = kept
@@ -4652,16 +4663,67 @@ _ES_MARKS = re.compile(r"[¿¡ñáíóú]|\b(qu[eé]|c[oó]mo|cu[aá]l(?:es)?|d[
                        r"mis|tus|sus|resumen|escribe|redacta|prepara|haz|lista|compara)\b", re.I)
 
 
+# A document whose best passage ranks below this share of the best passage's
+# score came in only to fill the slots one file may take (T15.2).
+FOCUS_RATIO = 0.5
+# Fused (reciprocal-rank) scores are at most 2 / (RRF_K + 1); LCE gives them
+# no floor. Keyword scores (BM25 alone) are larger and LCE already keeps only
+# those within 35 % of the best, so the focus applies to fused scores only.
+FUSED_MAX = 2.0 / 61 + 1e-6
+
+
+def _focus_documents(sources: list[dict[str, Any]], ratio: float = FOCUS_RATIO) -> list[dict[str, Any]]:
+    """The passages of the documents the search actually ranked high
+    (T15.2, ``lce.document_focus``).
+
+    One file may take only part of the slots, so the rest went to the next
+    document however far below it ranked: «el rascón» got four paragraphs of
+    the rail paper (fused scores 0.026–0.032) and three of a mockingbird paper
+    of the same islands (0.010–0.011), and the model gave the mockingbirds'
+    colonisation dates for the rail (golden set G06, 14 Dec 2026). A
+    document stays when its best passage scores at least ``ratio`` of the
+    best one; the user's notes and glossary always stay. Only fused scores
+    are judged: with keyword scores alone LCE already has a floor, and two
+    documents that disagree (a conflict the answer must show) stay."""
+    scores = [s.get("score") for s in sources]
+    if any(not isinstance(x, (int, float)) for x in scores) or not scores:
+        return list(sources)
+    best_by_doc: dict[Any, float] = {}
+    for s in sources:
+        doc = s.get("doc_id")
+        best_by_doc[doc] = max(best_by_doc.get(doc, 0.0), float(s["score"]))
+    if len(best_by_doc) < 2:
+        return list(sources)
+    top = max(best_by_doc.values())
+    if top <= 0 or top > FUSED_MAX:
+        return list(sources)
+    keep = {d for d, v in best_by_doc.items() if v >= ratio * top}
+    return [s for s in sources if s.get("doc_id") in keep
+            or s.get("source") in ("notas.md", "glosario.md") or s.get("glossary")]
+
+
 def _other_language(retriever: Callable[..., list[dict[str, Any]]], keywords: str, question: str,
-                    project_id: str, sources: list[dict[str, Any]], limit: int = 2) -> list[dict[str, Any]]:
+                    project_id: str, sources: list[dict[str, Any]], limit: int = 2,
+                    strict: bool = False) -> list[dict[str, Any]]:
     """Paragraphs in another language than the question, found with the
     translated keywords alone. Searched together with the question, a
     document in English ranked below the Spanish ones and was cut: the
     sealed bank v3.1 missed the English report in 3 of 3 cases that needed
-    it, once with its paragraph among the candidates."""
+    it, once with its paragraph among the candidates.
+
+    ``strict`` (T15.2, ``lce.other_language_strict``): when the question's own
+    search already found paragraphs in that language, the step only adds
+    more of those documents and brings in no new one. «El rascón» found the
+    rail paper, and the step added two paragraphs of a mockingbird paper of
+    the same islands; the model took the mockingbirds' colonisation dates
+    for the rail (golden set G06, 14 Dec 2026)."""
     from .lang import language_if_sure
     asked = _lang(question)
     have = {(s.get("doc_id"), s.get("start"), s.get("text")) for s in sources}
+    found_docs: set[Any] = set()
+    if strict:
+        found_docs = {s.get("doc_id") for s in sources
+                      if language_if_sure(str(s.get("text", ""))) not in ("", asked)}
     try:
         found = retriever(keywords, "", project_id) or []
     except Exception:
@@ -4673,6 +4735,8 @@ def _other_language(retriever: Callable[..., list[dict[str, Any]]], keywords: st
         if (s.get("doc_id"), s.get("start"), s.get("text")) in have:
             continue
         other = language_if_sure(str(s.get("text", "")))
+        if found_docs and s.get("doc_id") not in found_docs:
+            continue
         if other and other != asked:
             candidates.append((len(wanted & _stems(str(s.get("text", "")))), s))
     # a paragraph that shares one keyword is not about the question: two of
