@@ -1,6 +1,8 @@
 # Changelog
 
-## Unreleased
+## 0.9.0b2 — T15.2: changes measured on the golden set (unreleased)
+
+Every change below has a setting, on by default; all of them off is 0.9.0b1. Each one is measured on the private golden set (umbrella `bench/run_golden.py`) against the 0.9.0b1 baseline of 14 December 2026, and can be switched off for an ablation with `--set`.
 
 **Your documents and general knowledge (T15.2, from the golden set).** Three
 switches under `grounding`, each on by default; off gives back 0.9.0b1:
@@ -39,8 +41,6 @@ categories, the class of ten animals).
   the configured reasoning. The metadata says `think_skipped: batch|short`.
 - Both are in Settings → Models (advanced). Turning both off reproduces
   0.9.0b1.
-
-## Unreleased — T15.2, measured on the golden set
 
 **Retrieval of your own documents (F3).** From the baseline of 14 December
 2026 (App 0.9.0b1). Each change has a setting; all four off is 0.9.0b1.
