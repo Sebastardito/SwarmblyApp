@@ -113,6 +113,8 @@ class ActiveRequest:
     partial_text: str = ""         # T10.17: what was already streamed before a stop
     thinking_text: str = ""        # a thinking model's reasoning, kept apart from the answer
     think_mode: bool | None = None # the chat's Reasoning switch: None = the model's default
+    think_events: list[dict[str, Any]] = field(default_factory=list)  # T15.2: reasoning fallbacks
+    think_skipped: str = ""        # T15.2: why reasoning was turned off for a simple request
     read_pages: str = ""           # pages of an approved search to read: trusted | all | none ("" = setting)
     read_urls: list[str] = field(default_factory=list)  # pages or sites the user chose to read
 
@@ -926,7 +928,13 @@ class ChatService:
                              conversation_id=request.conversation_id, **event)
 
         token = thinking.set_sink(on_thinking)
-        mode_token = thinking.set_mode(request.think_mode)
+        think_mode = request.think_mode
+        if think_mode is None:
+            request.think_skipped = self._simple_request(request)
+            if request.think_skipped:
+                think_mode = False
+        mode_token = thinking.set_mode(think_mode)
+        events_token = thinking.set_events(request.think_events)
         step_token = progress.set_sink(on_step)
         try:
             with egress.request_ledger(request.request_id) as ledger:
@@ -934,8 +942,29 @@ class ChatService:
                 self._run_generation_inner(request, mode, model)
         finally:
             progress.reset_sink(step_token)
+            thinking.reset_events(events_token)
             thinking.reset_mode(mode_token)
             thinking.reset_sink(token)
+
+    def _simple_request(self, request: ActiveRequest) -> str:
+        """Why this request needs no reasoning ("" = keep the configured one).
+
+        T15.2 (golden set, 14 Dec 2026): qwen3.5:9b spent its whole reasoning
+        budget on the capitals of ten countries, eight IUCN categories and the
+        class of ten animals, and wrote nothing. Only when the chat's Reasoning
+        switch was not set and ``model.think_skip_simple`` is on; documents,
+        code, comparisons, compositions, searches, recipes, tools, teams and
+        follow-ups keep the configured behaviour."""
+        try:
+            if (self.config().get("model") or {}).get("think_skip_simple", True) is False:
+                return ""
+        except Exception:
+            return ""
+        return simple_request_reason(
+            request.task, web_query=request.web_query, recipe=request.recipe,
+            special=bool(request.list_job is not None or request.skill is not None
+                         or request.team is not None or request.use_tools
+                         or request.read_urls or request.memory_saved))
 
     def _run_generation_inner(self, request: ActiveRequest, mode: str, model: str) -> None:
         conv_id = request.conversation_id
@@ -3526,6 +3555,7 @@ class ChatService:
                                 "request_id": request.request_id,
                                 "executed": "distributed", "swarm": metadata}
         meta.update(extra or {})
+        _reasoning_meta(request, meta)
         self._attach_receipt(request, meta, text, distributed=metadata)
         try:
             self.db.update_message(request.message_id, content=text,
@@ -3560,6 +3590,7 @@ class ChatService:
             meta["memory_saved"] = request.memory_saved
         if request.thinking_text:
             meta["thinking"] = request.thinking_text
+        _reasoning_meta(request, meta)
         content = ""
         if result is not None:
             content = result.text
@@ -3604,6 +3635,7 @@ class ChatService:
             meta["swarm"] = swarm
         if request.thinking_text:
             meta["thinking"] = request.thinking_text
+        _reasoning_meta(request, meta)
         self._attach_receipt(request, meta, "")
         try:
             self.db.update_message(request.message_id,
@@ -4847,3 +4879,57 @@ def _lane_for_receipt(text: str) -> dict[str, Any]:
     if _PERSONAL_TOPIC.search(text or "") or _FIRST_PERSON.search(text or ""):
         return {"lane": "personal"}
     return {"lane": "público"}
+
+
+# --------------------------------------------------------------------------- T15.2 reasoning
+_SIMPLE_MAX_WORDS = 10
+
+
+def simple_request_reason(text: str, *, web_query: str = "", recipe: str = "",
+                          special: bool = False) -> str:
+    """"batch", "short" or "" (needs the configured reasoning).
+
+    A batch is an enumerated list of short items under one per-item operation
+    (the same test the swarm uses to fragment); a short request is one
+    sentence of at most ten words. Neither may name documents, notes, code, a
+    comparison, a composition, the user ("mi", "my") or an earlier turn."""
+    raw = (text or "").strip()
+    if not raw or web_query or recipe or special:
+        return ""
+    if (_DOCUMENT_CUE.search(raw) or _CODE_REQUEST.search(raw) or _COMPARE.search(raw)
+            or _PERSONAL_TOPIC.search(raw) or _FIRST_PERSON.search(raw)
+            or _ASKS_TO_SEND.search(raw)):
+        return ""
+    from .engine import admission
+    if admission.is_composition(raw):
+        return ""
+    try:
+        from swarmbly_v0 import planner
+        enumerated = planner.split_enumerated(raw)
+        if enumerated is None:
+            rewritten = admission.normalise_inline_list(raw)
+            enumerated = planner.split_enumerated(rewritten) if rewritten else None
+    except Exception:
+        enumerated = None
+    if enumerated is not None:
+        preamble, items, _post = enumerated
+        ok, _why = admission.batch_shape(raw, preamble)
+        if (ok and len(items) >= admission.MIN_ITEMS
+                and all(len(str(i).split()) <= admission.MAX_ITEM_WORDS for i in items)):
+            return "batch"
+        return ""
+    if "\n" in raw or _FOLLOW_UP.search(raw):
+        return ""
+    sentences = [x for x in re.split(r"(?<=[.?!])\s+", raw) if x.strip()]
+    if len(sentences) == 1 and len(raw.split()) <= _SIMPLE_MAX_WORDS:
+        return "short"
+    return ""
+
+
+def _reasoning_meta(request: "ActiveRequest", meta: dict[str, Any]) -> None:
+    """What the App did with the model's reasoning for this answer (T15.2)."""
+    if request.think_skipped:
+        meta["think_skipped"] = request.think_skipped
+    fallbacks = [e for e in request.think_events if e.get("kind") == "fallback"]
+    if fallbacks:
+        meta["thinking_fallback"] = len(fallbacks)

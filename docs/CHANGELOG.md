@@ -1,5 +1,25 @@
 # Changelog
 
+## Unreleased
+
+**Reasoning models (T15.2, golden set of 14 December 2026).** On the golden
+set qwen3.5:9b spent its whole reasoning budget and wrote nothing in 20 of 75
+answers, most of them the simplest (the capitals of ten countries, eight IUCN
+categories, the class of ten animals).
+
+- `model.think_fallback` (on by default): when a reasoning model spends its
+  whole budget thinking and writes no answer, the same call is made once more
+  with the reasoning off instead of failing. The reasoning already shown stays;
+  the answer's metadata says `thinking_fallback`. Off, the old error is shown.
+- `model.think_skip_simple` (on by default): an enumerated batch of short
+  items under one per-item operation, or a single sentence of at most ten
+  words, is answered without reasoning when the chat's Reasoning switch is not
+  set. Questions about documents or notes, about the user, code, comparisons,
+  compositions, approved searches, recipes, tools, teams and follow-ups keep
+  the configured reasoning. The metadata says `think_skipped: batch|short`.
+- Both are in Settings → Models (advanced). Turning both off reproduces
+  0.9.0b1.
+
 ## 0.9.0b1 — beta over the internet (unreleased)
 
 Joining and running a circle over the internet, for beta volunteers. The
