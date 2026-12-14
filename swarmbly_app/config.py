@@ -241,6 +241,21 @@ DEFAULTS: dict[str, Any] = {
         # (local Ollama); falls back to BM25 alone if the model is missing.
         "dense_retrieval": True,
     },
+    # T15.2 (golden set, December 2026): the user's documents and general
+    # knowledge. Each switch off gives back 0.9.0b1.
+    "grounding": {
+        # what the passages do not say but is well-established general
+        # knowledge (a family, a capital, whether an insect glows) is given,
+        # marked «Fuera de tus fuentes:», instead of only "the sources do not
+        # say it" (G10, G11 of the golden set)
+        "general_knowledge": True,
+        # an enumerated batch of general items (animals, capitals, categories)
+        # with no word about documents gets no document passages (G21, G23)
+        "general_batches": True,
+        # a document label is removed from a sentence that says the documents
+        # do not contain something ("[D1 p22] … no se menciona su categoría")
+        "absence_labels": True,
+    },
     # P2 prototype: public evidence for batch items (only item texts are sent
     # to the provider, only for PUBLIC requests). Off until the user enables it.
     # 3.2: grounded composition, one step at a time, each off until the open
